@@ -368,6 +368,9 @@ func (a *Adapter) Pull(ctx context.Context, version string) (model.ImageVersion,
 	if err != nil {
 		return model.ImageVersion{}, fmt.Errorf("pull %s: %w", reference, err)
 	}
+	if _, err := a.client.ImagesPrune(ctx, filters.NewArgs(filters.Arg("dangling", "false"))); err != nil {
+		return model.ImageVersion{}, fmt.Errorf("prune unused images before pulling %s: %w", reference, err)
+	}
 	stream, err := a.client.ImagePull(ctx, reference, image.PullOptions{RegistryAuth: auth})
 	if err != nil {
 		return model.ImageVersion{}, fmt.Errorf("pull %s: %w", reference, err)

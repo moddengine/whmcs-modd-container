@@ -21,8 +21,11 @@ certificate trusted by the WHMCS host. Confirm the image's mounts against
 
 For image pulls, set `docker.image_repository` to the Docker Hub
 `namespace/repository`. `POST /v1/image/pull` with an empty `version` finds the
-most recently pushed `v*` tag; a non-empty value pulls that exact tag. The
-endpoint returns `202` immediately. `GET /v1/image/pull` reports its in-memory
+most recently pushed `v*` tag. A non-empty value pulls that exact tag. Before
+downloading either tag, the controller runs the equivalent of `docker image
+prune -a`. This removes images across all repositories on the Docker host that
+have no associated container. A prune failure stops the pull. The endpoint
+returns `202` immediately. `GET /v1/image/pull` reports its in-memory
 pending, completed, or failed state. Private tag discovery reuses the Docker
 CLI username and password or access token configured by `docker login`.
 Image pulls time out after `docker.pull_timeout`, which defaults to 30 minutes

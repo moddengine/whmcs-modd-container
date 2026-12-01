@@ -40,10 +40,23 @@ func TestPullLatestStableImage(t *testing.T) {
 	}
 
 	var pulledImage, pulledTag, pulledAuth string
+	var requests []string
 	dockerAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		pulledImage, pulledTag = r.URL.Query().Get("fromImage"), r.URL.Query().Get("tag")
-		pulledAuth = r.Header.Get(registry.AuthHeader)
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "downloaded"})
+		request := r.Method + " " + r.URL.Path
+		requests = append(requests, request)
+		switch request {
+		case "POST /v1.52/images/prune":
+			if got := r.URL.Query().Get("filters"); got != `{"dangling":{"false":true}}` {
+				t.Errorf("prune filters = %q, want dangling=false", got)
+			}
+			_, _ = io.WriteString(w, `{}`)
+		case "POST /v1.52/images/create":
+			pulledImage, pulledTag = r.URL.Query().Get("fromImage"), r.URL.Query().Get("tag")
+			pulledAuth = r.Header.Get(registry.AuthHeader)
+			_, _ = io.WriteString(w, `{"status":"downloaded"}`)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	defer dockerAPI.Close()
 	client, err := client.NewClientWithOpts(client.WithHost(dockerAPI.URL), client.WithHTTPClient(dockerAPI.Client()), client.WithVersion("1.52"))
@@ -53,6 +66,27 @@ func TestPullLatestStableImage(t *testing.T) {
 	pulled, err := (&Adapter{client: client, cfg: config.Docker{ImageRepository: "moddengine/whmcs"}, configDir: t.TempDir()}).Pull(t.Context(), "pr-123")
 	if err != nil || pulled.Version != "pr-123" || pulledImage != "docker.io/moddengine/whmcs" || pulledTag != "pr-123" || pulledAuth != "" {
 		t.Fatalf("Pull() = %#v, image=%q tag=%q authenticated=%t: %v", pulled, pulledImage, pulledTag, pulledAuth != "", err)
+	}
+	if want := []string{"POST /v1.52/images/prune", "POST /v1.52/images/create"}; !slices.Equal(requests, want) {
+		t.Fatalf("Docker API requests = %v, want %v", requests, want)
+	}
+}
+
+func TestPullStopsWhenPruneFails(t *testing.T) {
+	dockerAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1.52/images/prune" {
+			t.Errorf("unexpected request after prune failure: %s %s", r.Method, r.URL.Path)
+		}
+		http.Error(w, `{"message":"prune already running"}`, http.StatusConflict)
+	}))
+	defer dockerAPI.Close()
+	client, err := client.NewClientWithOpts(client.WithHost(dockerAPI.URL), client.WithHTTPClient(dockerAPI.Client()), client.WithVersion("1.52"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter := &Adapter{client: client, cfg: config.Docker{ImageRepository: "moddengine/whmcs"}, configDir: t.TempDir()}
+	if _, err := adapter.Pull(t.Context(), "v1"); err == nil || !strings.Contains(err.Error(), "prune unused images before pulling moddengine/whmcs:v1") {
+		t.Fatalf("Pull() error = %v, want prune failure", err)
 	}
 }
 
@@ -89,6 +123,10 @@ func TestPullUsesDockerCLIRegistryCredentials(t *testing.T) {
 	}
 	var registryAuth string
 	dockerAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1.52/images/prune" {
+			_, _ = io.WriteString(w, `{}`)
+			return
+		}
 		registryAuth = r.Header.Get(registry.AuthHeader)
 		_, _ = io.WriteString(w, `{"status":"downloaded"}`)
 	}))
@@ -149,7 +187,11 @@ func TestPullErrorContainsImageButNotCredentials(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "config.json"), []byte(`{"auths":{"https://index.docker.io/v1/":{"auth":"`+authValue+`"}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	dockerAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	dockerAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1.52/images/prune" {
+			_, _ = io.WriteString(w, `{}`)
+			return
+		}
 		http.Error(w, `{"message":"denied"}`, http.StatusUnauthorized)
 	}))
 	defer dockerAPI.Close()

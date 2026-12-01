@@ -64,7 +64,10 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
     post:
       summary: Pull an image from Docker Hub
-      description: An empty version resolves and pulls the most recently pushed tag starting with v.
+      description: >-
+        An empty version selects the most recently pushed tag starting with v.
+        Before pulling, the controller prunes images with no associated container
+        across all repositories on the Docker host. A prune failure stops the pull.
       operationId: pullImage
       requestBody:
         required: true
