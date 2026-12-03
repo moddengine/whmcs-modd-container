@@ -16,7 +16,7 @@ function moddhosting_usage_month(mixed $input, DateTimeImmutable $default): Date
     return new DateTimeImmutable($input . '-01T00:00:00Z');
 }
 
-/** @return array<string, array{emails_sent?: int, storage_used?: int}> */
+/** @return array<string, array{emails_sent?: int, storage_used?: int, bandwidth_used?: int}> */
 function moddhosting_usage_history(int $serviceId, DateTimeImmutable $from, DateTimeImmutable $to): array
 {
     $connection = Capsule::connection();
@@ -47,7 +47,7 @@ function moddhosting_usage_history(int $serviceId, DateTimeImmutable $from, Date
         "SELECT s.metric, s.value, s.measured_at
         FROM tblserver_tenants t JOIN tbltenant_stats s ON s.tenant_id = t.id
         WHERE t.server_id = ? AND t.tenant = ?
-          AND s.type = ? AND s.metric IN ('emails_sent', 'storage_used')
+          AND s.type = ? AND s.metric IN ('emails_sent', 'storage_used', 'bandwidth_used')
           AND s.measured_at >= ? AND s.measured_at < ? AND s.created_at >= ?
           AND NOT EXISTS (
             SELECT 1 FROM tblhosting h WHERE h.server = ? AND h.domain = ? AND h.id <> ?
@@ -72,7 +72,8 @@ function moddhosting_usage_history(int $serviceId, DateTimeImmutable $from, Date
 function moddhosting_usage_page(array $vars): void
 {
     $id = moddhosting_valid_id(is_string($_GET['id'] ?? null) ? $_GET['id'] : '');
-    $current = new DateTimeImmutable(gmdate('Y-m') . '-01T00:00:00Z');
+    $currentMonths = [gmdate('Y-m'), date('Y-m')];
+    $current = new DateTimeImmutable(max($currentMonths) . '-01T00:00:00Z');
     $to = moddhosting_usage_month($_GET['to'] ?? null, $current);
     $from = moddhosting_usage_month($_GET['from'] ?? null, $to->modify('-11 months'));
     if ($from > $to) {
@@ -100,20 +101,29 @@ function moddhosting_usage_page(array $vars): void
     }
 
     echo '<div class="table-responsive"><table class="table table-striped">'
-        . '<thead><tr><th scope="col">Month (UTC)</th><th scope="col">Emails Sent</th><th scope="col">Storage Used</th></tr></thead><tbody>';
+        . '<thead><tr><th scope="col">Month</th><th scope="col">Emails Sent</th><th scope="col">Storage Used</th><th scope="col">Bandwidth Used</th></tr></thead><tbody>';
     foreach ($periods as $month => $metrics) {
         $monthDate = new DateTimeImmutable($month . '-01T00:00:00Z');
         $label = $monthDate->format('F Y');
-        if ($monthDate == $current) {
+        if (in_array($month, $currentMonths, true)) {
             $label .= ' (in progress)';
         }
         $emails = isset($metrics['emails_sent']) ? number_format($metrics['emails_sent']) : '—';
-        $storage = $metrics['storage_used'] ?? null;
-        $disk = $storage === null ? '—' : number_format($storage) . ' bytes';
-        if ($storage !== null && $storage >= 1073741824) {
-            $disk = '<span title="' . $disk . '">' . number_format($storage / 1073741824, 2) . ' GiB</span>';
-        }
-        echo '<tr><th scope="row">' . $label . '</th><td>' . $emails . '</td><td>' . $disk . '</td></tr>';
+        echo '<tr><th scope="row">' . $label . '</th><td>' . $emails . '</td><td>'
+            . moddhosting_usage_bytes($metrics['storage_used'] ?? null) . '</td><td>'
+            . moddhosting_usage_bytes($metrics['bandwidth_used'] ?? null) . '</td></tr>';
     }
     echo '</tbody></table></div><p>Each month shows its latest saved reading for each metric. A dash indicates a missing reading.</p>';
+}
+
+function moddhosting_usage_bytes(?int $bytes): string
+{
+    if ($bytes === null) {
+        return '—';
+    }
+    $label = number_format($bytes) . ' bytes';
+    if ($bytes >= 1073741824) {
+        return '<span title="' . $label . '">' . number_format($bytes / 1073741824, 2) . ' GiB</span>';
+    }
+    return $label;
 }

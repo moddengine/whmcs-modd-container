@@ -26,6 +26,7 @@ final class UsageMetricsProvider implements ProviderInterface
         return [
             'emails_sent' => new Metric('emails_sent', 'Emails Sent', MetricInterface::TYPE_PERIOD_MONTH, new WholeNumber('Emails')),
             'storage_used' => new Metric('storage_used', 'Storage Used', MetricInterface::TYPE_PERIOD_MONTH, new Bytes()),
+            'bandwidth_used' => new Metric('bandwidth_used', 'Bandwidth Used', MetricInterface::TYPE_PERIOD_MONTH, new Bytes()),
         ];
     }
 
@@ -50,12 +51,18 @@ final class UsageMetricsProvider implements ProviderInterface
         }
 
         $storage = $this->storage($tenant === null ? null : $tenants[$tenant]);
+        $bandwidth = $this->bandwidth();
         $relay = $this->emailRelay();
         $usage = [];
         foreach ($tenants as $domain => $id) {
             $metrics = $this->metrics();
             if (isset($storage[$id])) {
                 $usage[$domain]['storage_used'] = $metrics['storage_used']->withUsage($storage[$id]);
+            }
+            if (isset($bandwidth['downloads'][$id])) {
+                $usage[$domain]['bandwidth_used'] = $metrics['bandwidth_used']->withUsage(
+                    $this->monthlyUsage($bandwidth['downloads'][$id], $bandwidth['collected_at'], $bandwidth['month']),
+                );
             }
             if ($relay === null) {
                 continue;
@@ -147,6 +154,23 @@ final class UsageMetricsProvider implements ProviderInterface
         return $storage;
     }
 
+    /** @return array{collected_at: int, month: string, downloads: array<int, int>}|null */
+    private function bandwidth(): ?array
+    {
+        try {
+            $snapshot = \moddhosting_client($this->params)->request('GET', '/v1/usage/bandwidth');
+            return \moddhosting_parse_bandwidth_snapshot($snapshot, time());
+        } catch (\RuntimeException | \InvalidArgumentException $error) {
+            if (!$error instanceof ApiException || $error->status !== 404) {
+                \logModuleCall('moddhosting', 'Bandwidth usage unavailable', [], [
+                    'http_status' => $error instanceof ApiException ? $error->status : 0,
+                    'reason' => $error->getMessage(),
+                ]);
+            }
+            return null;
+        }
+    }
+
     private function emailRelay(): ?ApiClient
     {
         $settings = Capsule::table('tbladdonmodules')->where('module', 'moddhosting');
@@ -187,9 +211,10 @@ final class UsageMetricsProvider implements ProviderInterface
         return $this->monthlyUsage($count, $collectedAt);
     }
 
-    private function monthlyUsage(int $value, int $collectedAt): Usage
+    private function monthlyUsage(int $value, int $collectedAt, ?string $month = null): Usage
     {
-        $start = new DateTimeImmutable(gmdate('Y-m', $collectedAt) . '-01T00:00:00Z');
+        // Use the same month key as the history view, even if the controller's local month has just changed.
+        $start = new DateTimeImmutable(($month ?? gmdate('Y-m', $collectedAt)) . '-01T00:00:00Z');
         return new Usage($value, $collectedAt, $start->getTimestamp(), $start->modify('+1 month')->getTimestamp() - 1);
     }
 }

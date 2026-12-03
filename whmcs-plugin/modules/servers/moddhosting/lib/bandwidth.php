@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 use WHMCS\Database\Capsule;
 
-/** @param array<string, mixed> $snapshot */
-function moddhosting_import_bandwidth(int $serverId, array $snapshot, int $now): void
+/**
+ * @param array<string, mixed> $snapshot
+ * @return array{collected_at: int, month: string, downloads: array<int, int>}
+ */
+function moddhosting_parse_bandwidth_snapshot(array $snapshot, int $now): array
 {
     $collectedAt = $snapshot['collected_at'] ?? null;
     $date = $snapshot['date'] ?? null;
@@ -21,13 +24,17 @@ function moddhosting_import_bandwidth(int $serverId, array $snapshot, int $now):
     if ($timestamp === false || abs($now - $timestamp) > 300) {
         throw new \UnexpectedValueException('Controller returned a stale bandwidth snapshot.');
     }
-    $zone = new \DateTimeZone($timezone);
+    try {
+        $zone = new \DateTimeZone($timezone);
+    } catch (\Exception $error) {
+        throw new \UnexpectedValueException('Controller returned an invalid bandwidth timezone.', 0, $error);
+    }
     $localDate = static fn(int $time): string => (new \DateTimeImmutable('@' . $time))->setTimezone($zone)->format('Y-m-d');
     if ($localDate($now) !== $date || $localDate($timestamp) !== $date) {
         throw new \UnexpectedValueException('Controller returned bandwidth for a different date.');
     }
 
-    $usage = [];
+    $downloads = [];
     foreach ($services as $service) {
         $id = $service['service_id'] ?? null;
         $bytes = $service['month_to_date']['download_bytes'] ?? null;
@@ -36,16 +43,23 @@ function moddhosting_import_bandwidth(int $serverId, array $snapshot, int $now):
             throw new \UnexpectedValueException('Controller returned an invalid bandwidth service total.');
         }
         $serviceId = (int) $matches[1];
-        if ((string) $serviceId !== $matches[1] || isset($usage[$serviceId])) {
+        if ((string) $serviceId !== $matches[1] || isset($downloads[$serviceId])) {
             throw new \UnexpectedValueException('Controller returned an invalid bandwidth service ID.');
         }
-        $usage[$serviceId] = intdiv($bytes, 1048576);
+        $downloads[$serviceId] = $bytes;
     }
+    return ['collected_at' => $timestamp, 'month' => substr($date, 0, 7), 'downloads' => $downloads];
+}
 
+/** @param array<string, mixed> $snapshot */
+function moddhosting_import_bandwidth(int $serverId, array $snapshot, int $now): void
+{
+    $bandwidth = moddhosting_parse_bandwidth_snapshot($snapshot, $now);
+    $usage = array_map(static fn(int $bytes): int => intdiv($bytes, 1048576), $bandwidth['downloads']);
     if ($usage === []) {
         return;
     }
-    $lastUpdate = date('Y-m-d H:i:s', $timestamp);
+    $lastUpdate = date('Y-m-d H:i:s', $bandwidth['collected_at']);
     $connection = Capsule::connection();
     $connection->transaction(static function () use ($connection, $serverId, $usage, $lastUpdate): void {
         foreach (array_chunk($usage, 500, true) as $chunk) {

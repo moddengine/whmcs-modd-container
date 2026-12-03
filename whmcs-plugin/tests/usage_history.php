@@ -76,22 +76,26 @@ namespace {
     };
     $add(1, 'emails_sent', 999, '2026-07-01', '2026-07-07 00:00:00'); // Prior owner.
     $add(1, 'emails_sent', 840, '2026-07-01', '2026-07-16 00:00:00', 11); // Invoiced usage.
+    $add(1, 'bandwidth_used', 5368709120, '2026-07-01', '2026-07-17 00:00:00');
     $add(1, 'emails_sent', 30, '2026-08-01', '2026-08-02 00:00:00');
     $add(1, 'emails_sent', 0, '2026-08-01', '2026-08-03 00:00:00');
     $add(1, 'storage_used', 2147483648, '2026-08-01', '2026-08-03 00:00:00');
+    $add(1, 'bandwidth_used', 16, '2026-08-01', '2026-08-02 00:00:00');
+    $add(1, 'bandwidth_used', 0, '2026-08-01', '2026-08-04 00:00:00');
     $add(1, 'storage_used', 99, '2026-08-04', '2026-08-04 00:00:00', type: 'snapshot');
     $add(1, 'unrelated', 999, '2026-08-01', '2026-08-03 00:00:00');
     $add(1, 'emails_sent', 555, '2026-09-01', '2026-09-01 00:00:00');
     $add(2, 'emails_sent', 333, '2026-08-01', '2026-08-04 00:00:00');
+    $add(2, 'bandwidth_used', 333, '2026-08-01', '2026-08-03 00:00:00');
     $add(3, 'emails_sent', 444, '2026-08-01', '2026-08-04 00:00:00');
 
     $july = new DateTimeImmutable('2026-07-01T00:00:00Z');
     $august = new DateTimeImmutable('2026-08-01T00:00:00Z');
     assert(moddhosting_usage_history(123, $july, $august) === [
-        '2026-08' => ['storage_used' => 2147483648, 'emails_sent' => 0],
-        '2026-07' => ['emails_sent' => 840],
+        '2026-08' => ['bandwidth_used' => 0, 'storage_used' => 2147483648, 'emails_sent' => 0],
+        '2026-07' => ['bandwidth_used' => 5368709120, 'emails_sent' => 840],
     ]);
-    assert(moddhosting_usage_history(124, $august, $august) === ['2026-08' => ['emails_sent' => 333]]);
+    assert(moddhosting_usage_history(124, $august, $august) === ['2026-08' => ['emails_sent' => 333, 'bandwidth_used' => 333]]);
 
     $_SERVER['REQUEST_METHOD'] = 'GET';
     $_GET = ['page' => 'usage', 'id' => 'whmcs-123', 'from' => '2026-07', 'to' => '2026-08'];
@@ -108,8 +112,9 @@ namespace {
     $page = ob_get_clean();
     assert(str_contains($page, 'name="page" value="usage"'));
     assert(str_contains($page, 'name="from" class="form-control" value="2026-07"'));
-    assert(str_contains($page, 'August 2026</th><td>0</td><td><span title="2,147,483,648 bytes">2.00 GiB'));
-    assert(str_contains($page, 'July 2026</th><td>840</td><td>—</td>'));
+    assert(str_contains($page, 'Bandwidth Used</th>'));
+    assert(str_contains($page, 'August 2026</th><td>0</td><td><span title="2,147,483,648 bytes">2.00 GiB</span></td><td>0 bytes</td>'));
+    assert(str_contains($page, 'July 2026</th><td>840</td><td>—</td><td><span title="5,368,709,120 bytes">5.00 GiB</span></td>'));
     assert(!str_contains($page, 'September 2026'));
 
     $_GET['from'] = '2026-09';

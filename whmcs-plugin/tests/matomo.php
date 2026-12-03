@@ -111,6 +111,7 @@ namespace WHMCS\Database {
 
 
 namespace ModdHosting {
+    function time(): int { return $GLOBALS['metricClock'] ?? \time(); }
     function curl_init(): \CurlHandle { return \curl_init(); }
     function curl_reset(\CurlHandle $handle): void { $GLOBALS["curlOptions"] = []; }
     function curl_setopt_array(\CurlHandle $handle, array $options): bool { $GLOBALS["curlOptions"] = $options; return true; }
@@ -191,6 +192,12 @@ namespace ModdHosting {
             assert($options[CURLOPT_CUSTOMREQUEST] === "GET");
             assert(in_array("Authorization: Bearer controller-token", $options[CURLOPT_HTTPHEADER], true));
             return json_encode(['services' => $GLOBALS['controllerServices']], JSON_THROW_ON_ERROR);
+        }
+        if (str_ends_with($options[CURLOPT_URL], '/v1/usage/bandwidth')) {
+            assert($options[CURLOPT_CUSTOMREQUEST] === 'GET');
+            assert(in_array('Authorization: Bearer controller-token', $options[CURLOPT_HTTPHEADER], true));
+            [$GLOBALS['curlStatus'], $response] = $GLOBALS['bandwidthResponse'] ?? [404, '{}'];
+            return $response;
         }
         if ($options[CURLOPT_CUSTOMREQUEST] === "PUT") {
             $GLOBALS["hostingEvents"][] = "controller";
@@ -631,6 +638,20 @@ namespace {
         ['id' => 'whmcs-127', 'dataset_exists' => true, 'dataset_used_bytes' => 2097152],
     ];
     $month = gmdate('Y-m');
+    $bandwidthReading = static function (int $timestamp, string $day): array {
+        return [
+            'collected_at' => gmdate('Y-m-d\TH:i:s\Z', $timestamp),
+            'date' => $day,
+            'timezone' => 'Australia/Melbourne',
+            'services' => [
+                ['service_id' => 'whmcs-123', 'month_to_date' => ['upload_bytes' => 9000, 'download_bytes' => 3145727]],
+                ['service_id' => 'whmcs-124', 'month_to_date' => ['download_bytes' => 0]],
+                ['service_id' => 'whmcs-127', 'month_to_date' => ['download_bytes' => 234]],
+                ['service_id' => 'whmcs-128', 'month_to_date' => ['download_bytes' => 123]],
+            ],
+        ];
+    };
+    $bandwidthResponse = [200, json_encode($bandwidthReading(time(), date('Y-m-d')), JSON_THROW_ON_ERROR)];
     Capsule::$services[123] += ['email_usage_month' => '2000-01', 'emails_sent' => 80];
     Capsule::$services[124] = ['email_usage_month' => $month, 'emails_sent' => 9];
     Capsule::$services[125] = ['email_usage_month' => '2000-01', 'emails_sent' => 5];
@@ -644,26 +665,32 @@ namespace {
     assert(moddhosting_email_usage([123, 124, 125]) === [124 => 9]);
     assert(moddhosting_MetaData()['ListAccountsUniqueIdentifierField'] === 'domain');
     $definitions = moddhosting_MetricProvider([])->metrics();
-    assert(array_keys($definitions) === ['emails_sent', 'storage_used']);
+    assert(array_keys($definitions) === ['emails_sent', 'storage_used', 'bandwidth_used']);
     assert($definitions['emails_sent']->systemName() === 'emails_sent');
     assert($definitions['emails_sent']->type() === MetricInterface::TYPE_PERIOD_MONTH);
     assert($definitions['storage_used']->type() === MetricInterface::TYPE_PERIOD_MONTH);
     assert($definitions['storage_used']->units() instanceof Bytes);
+    assert($definitions['bandwidth_used']->type() === MetricInterface::TYPE_PERIOD_MONTH);
+    assert($definitions['bandwidth_used']->units() instanceof Bytes);
     assert($definitions['emails_sent']->usage() === null);
 
     $provider = moddhosting_MetricProvider($params + ['serverid' => 1]);
     $requestCount = count($controllerRequests);
     $usage = $provider->usage();
-    assert(count($controllerRequests) === $requestCount + 1);
+    assert(count($controllerRequests) === $requestCount + 2);
+    assert(str_ends_with(end($controllerRequests)[CURLOPT_URL], '/v1/usage/bandwidth'));
     assert($usageRequests === [123, 124, 125, 126]);
     assert(array_keys($usage) === ['example.com', 'second.example', 'third.example']);
     assert($usage['example.com']['emails_sent']->usage()->value() === 42);
     assert($usage['example.com']['storage_used']->usage()->value() === 1048576);
-    foreach ($usage['example.com'] as $metric) {
-        assert(gmdate('Y-m-d H:i:s', $metric->usage()->startAt()) === $month . '-01 00:00:00');
+    assert($usage['example.com']['bandwidth_used']->usage()->value() === 3145727);
+    foreach ($usage['example.com'] as $key => $metric) {
+        $expectedMonth = $key === 'bandwidth_used' ? date('Y-m') : $month;
+        assert(gmdate('Y-m-d H:i:s', $metric->usage()->startAt()) === $expectedMonth . '-01 00:00:00');
         assert(gmdate('Y-m-d H:i:s', $metric->usage()->endAt()) === gmdate('Y-m-t', $metric->usage()->startAt()) . ' 23:59:59');
     }
     assert($usage['second.example']['storage_used']->usage()->value() === 0);
+    assert($usage['second.example']['bandwidth_used']->usage()->value() === 0);
     assert(!isset($usage['second.example']['emails_sent']));
     assert(!isset($usage['third.example']['storage_used']));
     assert($usage['third.example']['emails_sent']->usage()->value() === 0);
@@ -673,11 +700,13 @@ namespace {
     assert(end($moduleCalls)['action'] === 'Invalid email usage response');
 
     $serviceStatus = $controllerServices[0];
+    $bandwidthResponse = [200, json_encode($bandwidthReading(time() - 600, date('Y-m-d')), JSON_THROW_ON_ERROR)];
     $usageResponses = [[503, '{}']];
     $manual = $provider->tenantUsage('example.com');
     assert(array_keys($manual) === ['storage_used']);
     assert($manual['storage_used']->usage()->value() === 1048576);
     assert(moddhosting_email_usage([123]) === [123 => 42]);
+    $bandwidthResponse = [503, '{}'];
     assert($provider->tenantUsage('second.example') === []);
     assert(moddhosting_MetricProvider($params + ['serverid' => 1])->tenantUsage('duplicate.example') === []);
 
@@ -687,4 +716,15 @@ namespace {
     assert(array_keys($manual) === ['emails_sent']);
     assert($manual['emails_sent']->usage()->value() === 43);
     assert(moddhosting_email_usage([123]) === [123 => 43]);
+
+    // It is already January on the controller even though this reading was taken in December UTC.
+    $controllerOffline = false;
+    $metricClock = strtotime('2026-12-31T13:00:20Z');
+    $bandwidthResponse = [200, json_encode($bandwidthReading($metricClock, '2027-01-01'), JSON_THROW_ON_ERROR)];
+    $usageResponses = [[503, '{}']];
+    $manual = $provider->tenantUsage('example.com');
+    assert($manual['bandwidth_used']->usage()->value() === 3145727);
+    assert(gmdate('Y-m-d H:i:s', $manual['bandwidth_used']->usage()->startAt()) === '2027-01-01 00:00:00');
+    assert(gmdate('Y-m-d H:i:s', $manual['storage_used']->usage()->startAt()) === '2026-12-01 00:00:00');
+    unset($metricClock);
 }
