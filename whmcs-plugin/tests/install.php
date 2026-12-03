@@ -58,11 +58,12 @@ namespace {
     assert(Builder::$columns["matomo_id"] === ["type" => "unsignedInteger", "nullable" => true]);
     assert(Builder::$columns["matomo_attempt"]["nullable"]);
     assert(Builder::$columns["matomo_last_error"]["nullable"]);
-    $emailColumns = ["email_domain", "email_configured_domain", "email_relay_id", "email_setup_error"];
+    $emailColumns = ["email_domain", "email_configured_domain", "email_relay_id", "email_setup_error", "email_usage_month", "emails_sent"];
     foreach ($emailColumns as $column) {
         assert(Builder::$columns[$column]["nullable"]);
     }
     assert(Builder::$columns["email_relay_id"]["type"] === "unsignedBigInteger");
+    assert(Builder::$columns["emails_sent"]["type"] === "unsignedBigInteger");
     $schema = Builder::$columns;
     moddhosting_install();
     assert(Builder::$columns === $schema);

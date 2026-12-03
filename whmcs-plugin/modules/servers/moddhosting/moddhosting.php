@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use ModdHosting\ApiClient;
 use ModdHosting\ApiException;
+use ModdHosting\UsageMetricsProvider;
 use WHMCS\Database\Capsule;
+use WHMCS\UsageBilling\Contracts\Metrics\ProviderInterface;
 
 if (!defined('WHMCS')) {
     exit('This file cannot be accessed directly');
@@ -16,6 +18,7 @@ require_once __DIR__ . '/lib/MatomoClient.php';
 require_once __DIR__ . '/lib/matomo.php';
 require_once __DIR__ . '/lib/email.php';
 require_once __DIR__ . '/lib/bandwidth.php';
+require_once __DIR__ . '/lib/email-usage.php';
 
 /** @return array<string, mixed> */
 function moddhosting_MetaData(): array
@@ -25,7 +28,15 @@ function moddhosting_MetaData(): array
         'APIVersion' => '1.1',
         'RequiresServer' => true,
         'DefaultSSLPort' => 443,
+        'ListAccountsUniqueIdentifierField' => 'domain',
     ];
+}
+
+/** @param array<string, mixed> $params */
+function moddhosting_MetricProvider(array $params): ProviderInterface
+{
+    require_once __DIR__ . '/lib/UsageMetricsProvider.php';
+    return new UsageMetricsProvider($params);
 }
 
 /** @return array<string, mixed> */
@@ -203,7 +214,11 @@ function moddhosting_AdminServicesTabFields(array $params): array
         'Matomo Site ID' => moddhosting_matomo_field($params),
         'Email Domain' => moddhosting_email_field($params),
     ];
+    $field = static fn(string $name, string $value): string => '<span data-moddhosting-status="' . $name . '">' . $value . '</span>';
     try {
+        $id = (int) ($params['serviceid'] ?? 0);
+        $emailsSent = moddhosting_email_usage([$id])[$id] ?? null;
+        $localFields['Emails Sent This Month'] = $field('email', $emailsSent === null ? '—' : number_format($emailsSent));
         $client = moddhosting_client($params);
         $versions = moddhosting_versions($params);
         $selectedVersion = moddhosting_selected_version($params, $versions);
@@ -230,7 +245,6 @@ function moddhosting_AdminServicesTabFields(array $params): array
         $deployedStaging = (string) ($status['staging_domain'] ?? '');
         $hostnameStatus = moddhosting_hostname_status($requestedHost, $requestedStaging, $status);
         $defaultStaging = moddhosting_default_staging_label((string) ($params['domain'] ?? ''));
-        $field = static fn(string $name, string $value): string => '<span data-moddhosting-status="' . $name . '">' . $value . '</span>';
         $autoRefresh = moddhosting_action_running($status) ? moddhosting_status_refresh_script() : '';
         return $localFields + [
             'Image Version' => '<input type="hidden" name="moddhosting_fields" value="1"><select name="modulefields[0]" class="form-control">' . $versionOptions . '</select>',
@@ -244,7 +258,6 @@ function moddhosting_AdminServicesTabFields(array $params): array
             'Deployed Version' => $field('version', moddhosting_deployed_version($params, $status)),
             'Disk Used' => $field('disk', number_format((int) ($status['dataset_used_bytes'] ?? 0)) . ' bytes'),
             'Monthly Traffic' => $field('traffic', number_format((int) ($status['metrics']['monthly_traffic_bytes'] ?? 0)) . ' bytes'),
-            'Email Sends' => $field('email', number_format((int) ($status['metrics']['email_sends'] ?? 0))),
             'Last Controller Check' => $field('checked', gmdate('c') . $autoRefresh),
             'Controller Error' => $field('error', moddhosting_escape((string) ($status['last_error'] ?? ''))),
         ];
@@ -436,7 +449,7 @@ function moddhosting_client(array $params): ApiClient
         throw new \InvalidArgumentException('Controller hostname is required');
     }
     $port = (int) ($params['serverport'] ?? 443);
-    return ApiClient::forController('https://' . $host . ':' . ($port ?: 443), (string) $params['serverpassword']);
+    return ApiClient::forController('https://' . $host . ':' . ($port ?: 443), (string) ($params['serverpassword'] ?? ''));
 }
 
 /**

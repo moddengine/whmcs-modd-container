@@ -90,6 +90,37 @@ To use a different domain, edit **Email Domain**, save the service, then click
 shows the last confirmed domain and relay account ID, plus the error from any
 later failed attempt. SES domain verification continues on the relay's schedule.
 
+## Native WHMCS usage metrics
+
+The WHMCS `TenantUsageMetrics` cron task and **Refresh Now** in the service's
+**Metric Statistics** section collect two metrics for active and suspended
+Modd Hosting services. WHMCS matches usage by the saved **Domain** on each
+controller server. Services with duplicate domains on the same server are
+skipped to avoid assigning usage to the wrong service. Changing the WHMCS
+domain changes the tenant used for future readings.
+
+- **Emails Sent** (`emails_sent`) uses the same relay URL and token as email
+  setup. WHMCS keeps a total for each UTC calendar month as polling runs.
+  The endpoint supplies the current month, so closed months retain the last
+  successful reading collected during that month.
+- **Storage Used** (`storage_used`) reports current dataset usage in bytes
+  from the hosting controller. WHMCS keeps the latest reading in each UTC
+  calendar month for month-to-month comparison.
+
+Enable the metrics under the product's **Module Settings** to display them to
+clients. For reporting, you can leave them unpriced. WHMCS adds unbilled
+monthly readings together at renewal when a metric has a price. The addon
+continues to show the latest successful email count for the current month
+using the same readings. Upgrade the addon if its email usage fields are
+missing.
+
+Open **Addons > Modd Hosting**, select a controller's **Services**, and follow
+**Usage history** for a service. The viewer shows Emails Sent and Storage Used
+side by side by UTC month, with a selectable date range. It reads WHMCS's
+saved metrics for the service's current server and domain and works while the
+controller is offline. If several services share a domain on the same server,
+the viewer hides history for that mapping.
+
 ## Matomo site IDs
 
 The service admin page has an editable **Matomo ID**, stored as nullable

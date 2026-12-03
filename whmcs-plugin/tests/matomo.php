@@ -6,6 +6,7 @@ namespace WHMCS\Database {
     final class Capsule
     {
         public static array $services = [];
+        public static array $usageServices = [];
         public static array $settings = ["matomoUrl" => "https://stats.example", "matomoToken" => "secret-token"];
         public static bool $locked = false;
         public static ?string $lockName = null;
@@ -41,9 +42,26 @@ namespace WHMCS\Database {
         public function __construct(private string $table) {}
         public function where(string $key, mixed $value): self { $this->filters[$key] = $value; return $this; }
         public function join(string ...$args): self { return $this; }
-        public function whereIn(string $key, array $values): self { return $this; }
+        public function whereIn(string $key, array $values): self { $this->filters[$key] = $values; return $this; }
         public function select(string ...$args): self { return $this; }
-        public function get(): array { return []; }
+        public function get(): array
+        {
+            if ($this->table === "tblhosting" && isset($this->filters["tblhosting.domainstatus"])) {
+                assert($this->filters["tblproducts.servertype"] === "moddhosting");
+                assert($this->filters["tblhosting.domainstatus"] === ["Active", "Suspended"]);
+                $server = $this->filters["tblhosting.server"];
+                $domain = $this->filters["tblhosting.domain"] ?? null;
+                return array_map(
+                    static fn(array $service): object => (object) $service,
+                    array_filter(Capsule::$usageServices, static fn(array $service): bool =>
+                        $service['server'] === $server && ($domain === null || strcasecmp($service['domain'], $domain) === 0)),
+                );
+            }
+            return array_map(
+                static fn(int $id): object => (object) (["service_id" => $id] + Capsule::$services[$id]),
+                array_values(array_intersect($this->filters["service_id"] ?? [], array_keys(Capsule::$services))),
+            );
+        }
         public function first(): ?object
         {
             $service = Capsule::$services[$this->filters["service_id"]] ?? null;
@@ -133,6 +151,14 @@ namespace ModdHosting {
             $GLOBALS["curlErrno"] = $next[2] ?? 0;
             return $response;
         }
+        if (preg_match('~^https://relay\.example/\x7eemailrelay/usage\?whmcsId=([0-9]+)$~', $options[CURLOPT_URL], $match) === 1) {
+            assert($options[CURLOPT_CUSTOMREQUEST] === "GET");
+            assert(!isset($options[CURLOPT_POSTFIELDS]));
+            assert(in_array("Authorization: Bearer uku_setup-test-token", $options[CURLOPT_HTTPHEADER], true));
+            $GLOBALS["usageRequests"][] = (int) $match[1];
+            [$GLOBALS["curlStatus"], $response] = array_shift($GLOBALS["usageResponses"]);
+            return $response;
+        }
         if (str_ends_with($options[CURLOPT_URL], "/~emailrelay/ses/site")) {
             assert(\WHMCS\Database\Capsule::$lockName === "moddhosting:email:123");
             assert($options[CURLOPT_URL] === "https://relay.example/~emailrelay/ses/site");
@@ -161,6 +187,11 @@ namespace ModdHosting {
         if (str_ends_with($options[CURLOPT_URL], "/v1/image/versions")) {
             return "{\"versions\":[{\"version\":\"v1\"}]}";
         }
+        if (str_ends_with($options[CURLOPT_URL], "/v1/services")) {
+            assert($options[CURLOPT_CUSTOMREQUEST] === "GET");
+            assert(in_array("Authorization: Bearer controller-token", $options[CURLOPT_HTTPHEADER], true));
+            return json_encode(['services' => $GLOBALS['controllerServices']], JSON_THROW_ON_ERROR);
+        }
         if ($options[CURLOPT_CUSTOMREQUEST] === "PUT") {
             $GLOBALS["hostingEvents"][] = "controller";
             [$GLOBALS["curlStatus"], $response] = $GLOBALS["provisionResponse"] ?? [202, "{}"];
@@ -180,6 +211,8 @@ namespace ModdHosting {
 namespace {
     use WHMCS\Database\Capsule;
     use Illuminate\Database\Schema\Builder;
+    use WHMCS\UsageBilling\Contracts\Metrics\MetricInterface;
+    use WHMCS\UsageBilling\Metrics\Units\Bytes;
 
     define("WHMCS", true);
     function logModuleCall(string $module, string $action, mixed $request, mixed $response, mixed $data = "", array $variablesToMask = []): void
@@ -578,4 +611,80 @@ namespace {
     assert(str_contains(moddhosting_setupEmail($offline), "Configure an HTTPS Email Relay URL"));
     assert(count($emailRequests) === $requestCount);
     assert(!Capsule::$locked);
+
+    require_once dirname(__DIR__) . '/stubs/usage-metrics.php';
+    date_default_timezone_set('Australia/Melbourne');
+    Capsule::$settings["emailRelayUrl"] = "https://relay.example";
+    Capsule::$usageServices = [
+        ['id' => 123, 'server' => 1, 'domain' => 'example.com'],
+        ['id' => 124, 'server' => 1, 'domain' => 'second.example'],
+        ['id' => 125, 'server' => 1, 'domain' => 'third.example'],
+        ['id' => 126, 'server' => 1, 'domain' => 'fourth.example'],
+        ['id' => 127, 'server' => 2, 'domain' => 'example.com'],
+        ['id' => 128, 'server' => 1, 'domain' => 'duplicate.example'],
+        ['id' => 129, 'server' => 1, 'domain' => 'Duplicate.Example'],
+    ];
+    $controllerServices = [
+        ['id' => 'whmcs-123', 'dataset_exists' => true, 'dataset_used_bytes' => 1048576],
+        ['id' => 'whmcs-124', 'dataset_exists' => true, 'dataset_used_bytes' => 0],
+        ['id' => 'whmcs-125', 'dataset_exists' => false, 'dataset_used_bytes' => 0],
+        ['id' => 'whmcs-127', 'dataset_exists' => true, 'dataset_used_bytes' => 2097152],
+    ];
+    $month = gmdate('Y-m');
+    Capsule::$services[123] += ['email_usage_month' => '2000-01', 'emails_sent' => 80];
+    Capsule::$services[124] = ['email_usage_month' => $month, 'emails_sent' => 9];
+    Capsule::$services[125] = ['email_usage_month' => '2000-01', 'emails_sent' => 5];
+    $usageRequests = [];
+    $usageResponses = [
+        [200, json_encode(['whmcsId' => 123, 'month' => $month, 'emailsSent' => 42])],
+        [400, '{}'],
+        [200, json_encode(['whmcsId' => 125, 'month' => $month, 'emailsSent' => 0])],
+        [200, json_encode(['whmcsId' => 125, 'month' => $month, 'emailsSent' => 7])],
+    ];
+    assert(moddhosting_email_usage([123, 124, 125]) === [124 => 9]);
+    assert(moddhosting_MetaData()['ListAccountsUniqueIdentifierField'] === 'domain');
+    $definitions = moddhosting_MetricProvider([])->metrics();
+    assert(array_keys($definitions) === ['emails_sent', 'storage_used']);
+    assert($definitions['emails_sent']->systemName() === 'emails_sent');
+    assert($definitions['emails_sent']->type() === MetricInterface::TYPE_PERIOD_MONTH);
+    assert($definitions['storage_used']->type() === MetricInterface::TYPE_PERIOD_MONTH);
+    assert($definitions['storage_used']->units() instanceof Bytes);
+    assert($definitions['emails_sent']->usage() === null);
+
+    $provider = moddhosting_MetricProvider($params + ['serverid' => 1]);
+    $requestCount = count($controllerRequests);
+    $usage = $provider->usage();
+    assert(count($controllerRequests) === $requestCount + 1);
+    assert($usageRequests === [123, 124, 125, 126]);
+    assert(array_keys($usage) === ['example.com', 'second.example', 'third.example']);
+    assert($usage['example.com']['emails_sent']->usage()->value() === 42);
+    assert($usage['example.com']['storage_used']->usage()->value() === 1048576);
+    foreach ($usage['example.com'] as $metric) {
+        assert(gmdate('Y-m-d H:i:s', $metric->usage()->startAt()) === $month . '-01 00:00:00');
+        assert(gmdate('Y-m-d H:i:s', $metric->usage()->endAt()) === gmdate('Y-m-t', $metric->usage()->startAt()) . ' 23:59:59');
+    }
+    assert($usage['second.example']['storage_used']->usage()->value() === 0);
+    assert(!isset($usage['second.example']['emails_sent']));
+    assert(!isset($usage['third.example']['storage_used']));
+    assert($usage['third.example']['emails_sent']->usage()->value() === 0);
+    assert(moddhosting_email_usage([123, 124, 125, 126]) === [123 => 42, 124 => 9, 125 => 0]);
+    assert(Capsule::$services[123]['email_configured_domain'] === 'new.example');
+    assert(str_contains(moddhosting_AdminServicesTabFields($offline)['Emails Sent This Month'], '>42<'));
+    assert(end($moduleCalls)['action'] === 'Invalid email usage response');
+
+    $serviceStatus = $controllerServices[0];
+    $usageResponses = [[503, '{}']];
+    $manual = $provider->tenantUsage('example.com');
+    assert(array_keys($manual) === ['storage_used']);
+    assert($manual['storage_used']->usage()->value() === 1048576);
+    assert(moddhosting_email_usage([123]) === [123 => 42]);
+    assert($provider->tenantUsage('second.example') === []);
+    assert(moddhosting_MetricProvider($params + ['serverid' => 1])->tenantUsage('duplicate.example') === []);
+
+    $controllerOffline = true;
+    $usageResponses = [[200, json_encode(['whmcsId' => 123, 'month' => $month, 'emailsSent' => 43])]];
+    $manual = $provider->tenantUsage('example.com');
+    assert(array_keys($manual) === ['emails_sent']);
+    assert($manual['emails_sent']->usage()->value() === 43);
+    assert(moddhosting_email_usage([123]) === [123 => 43]);
 }

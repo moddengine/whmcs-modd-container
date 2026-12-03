@@ -12,6 +12,8 @@ if (!defined('WHMCS')) {
 
 require_once dirname(__DIR__, 2) . '/servers/moddhosting/lib/ApiException.php';
 require_once dirname(__DIR__, 2) . '/servers/moddhosting/lib/ApiClient.php';
+require_once dirname(__DIR__, 2) . '/servers/moddhosting/lib/email-usage.php';
+require_once __DIR__ . '/lib/usage-history.php';
 
 /** @return array<string, mixed> */
 function moddhosting_config(): array
@@ -124,6 +126,16 @@ function moddhosting_install(): void
             $table->unsignedBigInteger('email_relay_id')->nullable();
         });
     }
+    if (!$schema->hasColumn('mod_moddhosting_services', 'emails_sent')) {
+        $schema->table('mod_moddhosting_services', static function (Blueprint $table): void {
+            $table->unsignedBigInteger('emails_sent')->nullable();
+        });
+    }
+    if (!$schema->hasColumn('mod_moddhosting_services', 'email_usage_month')) {
+        $schema->table('mod_moddhosting_services', static function (Blueprint $table): void {
+            $table->string('email_usage_month', 7)->nullable();
+        });
+    }
 
     $fields = Capsule::table('tblcustomfields')
         ->join('tblproducts', 'tblproducts.id', '=', 'tblcustomfields.relid')
@@ -172,6 +184,7 @@ function moddhosting_output(array $vars): void
         match ($page) {
             'services' => moddhosting_services_page($vars),
             'service' => moddhosting_service_page($vars),
+            'usage' => moddhosting_usage_page($vars),
             'bulk' => moddhosting_services_page($vars),
             'images' => moddhosting_images_page($vars),
             default => moddhosting_overview_page(),
@@ -427,6 +440,10 @@ function moddhosting_services_page(array $vars): void
 		return $search === '' || str_contains($haystack, $search);
 	}));
 	moddhosting_sort_services($services, $sort, $direction);
+	$emailUsage = moddhosting_email_usage(array_map(
+		static fn(array $service): int => (int) substr((string) $service['id'], 6),
+		$services,
+	));
 
 	$serverID = (int) $server->id;
 	$filters = ['server' => $serverID, 'q' => $search, 'status' => $status, 'version' => $version, 'sort' => $sort, 'dir' => $direction];
@@ -454,20 +471,23 @@ function moddhosting_services_page(array $vars): void
 		. '<th>' . moddhosting_sort_link($vars['modulelink'], 'Hostname', 'hostname', $filters) . '</th>'
 		. '<th>' . moddhosting_sort_link($vars['modulelink'], 'Status', 'status', $filters) . '</th><th>Deploy</th>'
 		. '<th>' . moddhosting_sort_link($vars['modulelink'], 'Version', 'version', $filters) . '</th><th>Running</th>'
-		. '<th>' . moddhosting_sort_link($vars['modulelink'], 'Storage Size', 'storage', $filters) . '</th><th>Email</th><th>Traffic</th><th>Updated</th></tr></thead>'
+		. '<th>' . moddhosting_sort_link($vars['modulelink'], 'Storage Size', 'storage', $filters) . '</th><th>Emails Sent This Month</th><th>Traffic</th><th>Updated</th></tr></thead>'
 		. '<tfoot><tr><th><input type="checkbox" class="moddhosting-select-all" aria-label="Select all active services"></th><th colspan="10">Select all active services</th></tr></tfoot><tbody>';
 	foreach ($services as $service) {
 		$id = (string) $service['id'];
+		$emailsSent = $emailUsage[(int) substr($id, 6)] ?? null;
 		$running = count(array_filter($service['containers'] ?? [], static fn(array $item): bool => !empty($item['running'])));
 		$url = $vars['modulelink'] . '&page=service&id=' . rawurlencode($id);
+		$usageUrl = $vars['modulelink'] . '&page=usage&id=' . rawurlencode($id);
 		$checkbox = ($service['state'] ?? '') === 'active' ? '<input type="checkbox" class="moddhosting-service-select" name="services[]" value="' . moddhosting_h($id) . '" aria-label="Select ' . moddhosting_h($id) . '">' : '';
-		echo '<tr><td>' . $checkbox . '</td><td><a href="' . moddhosting_h($url) . '">' . moddhosting_h($id) . '</a></td>'
+		echo '<tr><td>' . $checkbox . '</td><td><a href="' . moddhosting_h($url) . '">' . moddhosting_h($id) . '</a>'
+			. '<br><a href="' . moddhosting_h($usageUrl) . '">Usage history</a></td>'
 			. '<td>' . moddhosting_h((string) ($service['main_domain'] ?? '')) . '<br><small>' . moddhosting_h((string) ($service['staging_domain'] ?? '')) . '</small></td>'
 			. '<td>' . moddhosting_h((string) ($service['state'] ?? '')) . '</td>'
 			. '<td>' . moddhosting_h((string) ($service['live_deploy'] ?? '')) . '</td>'
 			. '<td>' . moddhosting_h((string) ($service['version'] ?? '')) . '</td>'
 			. '<td>' . $running . '</td><td>' . number_format((int) ($service['dataset_used_bytes'] ?? 0)) . '</td>'
-			. '<td>' . number_format((int) ($service['metrics']['email_sends'] ?? 0)) . '</td>'
+			. '<td>' . ($emailsSent === null ? '—' : number_format($emailsSent)) . '</td>'
 			. '<td>' . number_format((int) ($service['metrics']['monthly_traffic_bytes'] ?? 0)) . '</td>'
 			. '<td>' . moddhosting_h((string) ($service['updated_at'] ?? '')) . '</td></tr>';
 	}
@@ -565,8 +585,12 @@ function moddhosting_service_page(array $vars): void
         }
     }
     $service = $client->request('GET', '/v1/services/' . rawurlencode($id));
+    $serviceId = (int) substr($id, 6);
+    $service['metrics']['email_sends'] = moddhosting_email_usage([$serviceId])[$serviceId] ?? null;
     $versions = $client->request('GET', '/v1/image/versions')['versions'] ?? [];
-    echo '<h2>' . moddhosting_h($id) . '</h2><pre>' . moddhosting_h(json_encode($service, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) . '</pre>';
+    $usageUrl = $vars['modulelink'] . '&page=usage&id=' . rawurlencode($id);
+    echo '<h2>' . moddhosting_h($id) . '</h2><p><a href="' . moddhosting_h($usageUrl) . '">Usage history</a></p>'
+        . '<pre>' . moddhosting_h(json_encode($service, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) . '</pre>';
     $token = generate_token('plain');
     if (($service['state'] ?? '') === 'active') {
         echo '<h3>Upgrade or downgrade</h3><form method="post"><input type="hidden" name="token" value="' . moddhosting_h($token) . '">'
