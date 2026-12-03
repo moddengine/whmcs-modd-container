@@ -31,7 +31,7 @@ final class ApiClient
         return self::forEndpoint($baseUrl, $token, $timeout);
     }
 
-    public static function forEmailRelay(string $baseUrl, string $token): self
+    public static function forEmailRelay(string $baseUrl, string $token, int $timeout = 45): self
     {
         $parts = parse_url($baseUrl);
         if (($parts['scheme'] ?? '') !== 'https' || empty($parts['host'])
@@ -39,7 +39,7 @@ final class ApiClient
             || filter_var($baseUrl, FILTER_VALIDATE_URL) === false || preg_match('/^uku_[a-zA-Z0-9_-]+$/D', $token) !== 1) {
             throw new \InvalidArgumentException('Configure an HTTPS Email Relay URL and a UKU setup token in the addon settings.');
         }
-        return self::forEndpoint($baseUrl, $token, 45);
+        return self::forEndpoint($baseUrl, $token, $timeout);
     }
 
     private static function forEndpoint(string $baseUrl, string $token, int $timeout): self

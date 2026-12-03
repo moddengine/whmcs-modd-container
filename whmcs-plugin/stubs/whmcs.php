@@ -69,6 +69,9 @@ namespace WHMCS\Database {
         /** @param list<mixed> $bindings */
         public function selectOne(string $query, array $bindings = []): ?\stdClass {}
 
+        /** @param list<mixed> $bindings @return list<\stdClass> */
+        public function select(string $query, array $bindings = []): array {}
+
         /** @template T @param callable(): T $callback @return T */
         public function transaction(callable $callback): mixed {}
     }

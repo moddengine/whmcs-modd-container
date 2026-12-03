@@ -4,4 +4,5 @@ parameters:
         - modules
     scanFiles:
         - stubs/whmcs.php
+        - stubs/usage-metrics.php
     tmpDir: /tmp/whmcs-plugin-phpstan
