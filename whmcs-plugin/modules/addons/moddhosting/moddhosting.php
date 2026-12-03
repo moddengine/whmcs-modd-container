@@ -49,6 +49,12 @@ function moddhosting_config(): array
                 'Size' => '64',
                 'Description' => 'UKU user access token with root site superuser permission.',
             ],
+            'accountInfoSecret' => [
+                'FriendlyName' => 'Account Info API Secret',
+                'Type' => 'password',
+                'Size' => '64',
+                'Description' => 'Set the same secret in ModdEngine Central. Generate it with: openssl rand -hex 32',
+            ],
             'webhookToken' => [
                 'FriendlyName' => 'Docker Hub Webhook Token',
                 'Type' => 'password',
@@ -305,6 +311,10 @@ function moddhosting_valid_version(string $version): bool
  */
 function moddhosting_clientarea(array $vars): array
 {
+    if (($_GET['action'] ?? null) === 'account-info') {
+        require_once __DIR__ . '/lib/account-info.php';
+        moddhosting_account_info_endpoint($vars);
+    }
     $status = 200;
     $message = 'Image pull queued.';
     $configured = trim((string) ($vars['webhookToken'] ?? ''));
@@ -646,7 +656,7 @@ function moddhosting_server_name(object $server): string
 	return trim((string) ($server->name ?? '')) ?: trim((string) ($server->hostname ?: $server->ipaddress));
 }
 
-function moddhosting_addon_client_for_id(string $id): ApiClient
+function moddhosting_addon_client_for_id(string $id, int $timeout = 125): ApiClient
 {
     $serviceId = (int) substr($id, 6);
     $server = Capsule::table('tblhosting')
@@ -658,16 +668,16 @@ function moddhosting_addon_client_for_id(string $id): ApiClient
     if (!$server) {
         throw new \RuntimeException('WHMCS service or controller server was not found.');
     }
-    return moddhosting_client_from_server($server);
+    return moddhosting_client_from_server($server, $timeout);
 }
 
-function moddhosting_client_from_server(object $server): ApiClient
+function moddhosting_client_from_server(object $server, int $timeout = 125): ApiClient
 {
     $host = trim((string) ($server->hostname ?: $server->ipaddress));
     if ($host === '') {
         throw new \RuntimeException('Controller hostname is missing.');
     }
-    return ApiClient::forController('https://' . $host . ':' . ((int) $server->port ?: 443), decrypt((string) $server->password));
+    return ApiClient::forController('https://' . $host . ':' . ((int) $server->port ?: 443), decrypt((string) $server->password), $timeout);
 }
 
 function moddhosting_valid_id(string $id): string

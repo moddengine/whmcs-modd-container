@@ -16,6 +16,7 @@
             "@php -d zend.assertions=1 -d assert.exception=1 tests/bandwidth.php",
             "@php -d zend.assertions=1 -d assert.exception=1 tests/service_module.php",
             "@php -d zend.assertions=1 -d assert.exception=1 tests/addon.php",
+            "@php -d zend.assertions=1 -d assert.exception=1 tests/account_info.php",
             "@php -d zend.assertions=1 -d assert.exception=1 tests/install.php",
             "@php -d zend.assertions=1 -d assert.exception=1 tests/matomo.php",
             "@php -d zend.assertions=1 -d assert.exception=1 tests/usage_history.php"

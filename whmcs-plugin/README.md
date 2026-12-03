@@ -69,6 +69,20 @@ composer test
 composer analyse
 ```
 
+## Account Info API
+
+Set **Account Info API Secret** in the Modd Hosting addon to the same value
+as the published `whmcs.system.account-info-secret` secret in ModdEngine Central.
+Use a unique value such as the output of `openssl rand -hex 32`.
+
+Central sends a GET request to `/index.php?m=moddhosting&action=account-info&serviceId=<id>`
+with an `Authorization: Bearer <secret>` header. The endpoint reads the service,
+its saved storage, download bandwidth, and email usage metrics, its storage
+limit where available, its next due date, the
+**Modd Health** service result, and all domains for that customer. Make sure
+the WHMCS web server passes the Authorization header to PHP. The response
+uses `Cache-Control: private, no-store`.
+
 ## Email relay setup
 
 Upgrade the **Modd Hosting** addon to add the email settings and service fields.

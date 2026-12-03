@@ -127,6 +127,29 @@ namespace {
     moddhosting_output($vars);
     assert(str_contains(ob_get_clean(), 'Modd Hosting service not found.'));
 
+    require_once dirname(__DIR__) . '/modules/addons/moddhosting/lib/account-info.php';
+    $add(1, 'bandwidth_used', 536870912, '2026-08-01', '2026-08-05 00:00:00');
+    $add(2, 'bandwidth_used', 999, '2026-08-01', '2026-08-03 00:00:00');
+    $add(1, 'bandwidth_used', 0, '2026-09-01', '2026-08-31 16:00:00');
+    assert(moddhosting_account_usage(123, new DateTimeImmutable('2026-08-30T20:00:00Z')) === [
+        'storageUsedBytes' => 2147483648,
+        'bandwidthUsedBytes' => 536870912,
+        'bandwidthMonth' => '2026-08',
+        'emailsSent' => 0,
+    ]);
+    assert(moddhosting_account_usage(123, new DateTimeImmutable('2026-08-31T17:00:00Z')) === [
+        'storageUsedBytes' => 2147483648,
+        'bandwidthUsedBytes' => 0,
+        'bandwidthMonth' => '2026-09',
+        'emailsSent' => 0,
+    ]);
+
     $db->exec("INSERT INTO tblhosting VALUES (126, 1, 5, 'SITE.EXAMPLE', '2026-08-03 00:00:00', '2026-08-03')");
     assert(moddhosting_usage_history(123, $july, $august) === []);
+    assert(moddhosting_account_usage(123, new DateTimeImmutable('2026-08-30T20:00:00Z')) === [
+        'storageUsedBytes' => null,
+        'bandwidthUsedBytes' => null,
+        'bandwidthMonth' => null,
+        'emailsSent' => null,
+    ]);
 }
