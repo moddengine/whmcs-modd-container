@@ -15,6 +15,7 @@ require_once __DIR__ . '/lib/ApiClient.php';
 require_once __DIR__ . '/lib/MatomoClient.php';
 require_once __DIR__ . '/lib/matomo.php';
 require_once __DIR__ . '/lib/email.php';
+require_once __DIR__ . '/lib/bandwidth.php';
 
 /** @return array<string, mixed> */
 function moddhosting_MetaData(): array
@@ -166,6 +167,29 @@ function moddhosting_TestConnection(array $params): array
         return ['success' => true, 'error' => ''];
     } catch (\Throwable $error) {
         return ['success' => false, 'error' => $error->getMessage()];
+    }
+}
+
+/** @param array<string, mixed> $params */
+function moddhosting_UsageUpdate(array $params): void
+{
+    $serverId = (int) ($params['serverid'] ?? 0);
+    if ($serverId <= 0) {
+        return;
+    }
+    try {
+        moddhosting_service_lock('bandwidth-server', $serverId, static function () use ($params, $serverId): void {
+            if (!isset($params['serverport'])) {
+                $params['serverport'] = Capsule::table('tblservers')->where('id', $serverId)->value('port');
+            }
+            $snapshot = moddhosting_client($params)->request('GET', '/v1/usage/bandwidth');
+            moddhosting_import_bandwidth($serverId, $snapshot, time());
+        });
+    } catch (\Throwable $error) {
+        if ($error instanceof ApiException && $error->status === 404) {
+            return;
+        }
+        logModuleCall('moddhosting', __FUNCTION__, ['server_id' => $serverId], $error->getMessage(), [], [(string) ($params['serverpassword'] ?? '')]);
     }
 }
 
@@ -407,7 +431,7 @@ function moddhosting_call(array $params, string $method, string $path, ?array $b
 /** @param array<string, mixed> $params */
 function moddhosting_client(array $params): ApiClient
 {
-    $host = trim((string) ($params['serverhostname'] ?: $params['serverip']));
+    $host = trim((string) (($params['serverhostname'] ?? '') ?: ($params['serverip'] ?? '')));
     if ($host === '') {
         throw new \InvalidArgumentException('Controller hostname is required');
     }

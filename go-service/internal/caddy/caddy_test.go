@@ -4,9 +4,43 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestBandwidthRetrofitsInstalledProxyAndRollsBackInvalidConfig(t *testing.T) {
+	ctx := t.Context()
+	adapter := Adapter{Dir: t.TempDir(), Bandwidth: true, ValidateCommand: []string{"false"}, ReloadCommand: []string{"true"}}
+	path := adapter.Path("whmcs-123")
+	original := "# installed live route\nexample.com, www.example.com, stage.example.com {\n  import security_headers\n  reverse_proxy unix//run/old-blue.sock\n}\n"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.ReconcileBandwidth(ctx); err == nil {
+		t.Fatal("invalid configuration was accepted")
+	}
+	content, err := os.ReadFile(path)
+	if err != nil || string(content) != original {
+		t.Fatalf("rollback = %q, %v", content, err)
+	}
+	adapter.ValidateCommand = []string{"true"}
+	if err := adapter.ReconcileBandwidth(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.ReconcileBandwidth(ctx); err != nil {
+		t.Fatal(err)
+	}
+	content, err = os.ReadFile(path)
+	marker := "\tlog modd_bandwidth.whmcs-123\n"
+	if err != nil || strings.Count(string(content), marker) != 1 || strings.Replace(string(content), marker, "", 1) != original {
+		t.Fatalf("retrofit changed the active route: %q, %v", content, err)
+	}
+	hosts, err := adapter.MeteredHosts()
+	if err != nil || !slices.Equal(hosts["whmcs-123"], []string{"example.com", "www.example.com", "stage.example.com"}) {
+		t.Fatalf("metered hosts = %v, %v", hosts, err)
+	}
+}
 
 func TestRenderAndStatus(t *testing.T) {
 	dir := t.TempDir()

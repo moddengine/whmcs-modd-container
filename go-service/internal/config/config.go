@@ -25,6 +25,13 @@ type Config struct {
 	Domains      Domains      `toml:"domains"`
 	DNS          DNS          `toml:"dns"`
 	GoogleChat   GoogleChat   `toml:"google_chat"`
+	Bandwidth    *Bandwidth   `toml:"bandwidth"`
+}
+
+type Bandwidth struct {
+	LogPath    string `toml:"log_path"`
+	SQLitePath string `toml:"sqlite_path"`
+	Timezone   string `toml:"timezone"`
 }
 
 type Server struct {
@@ -131,6 +138,14 @@ func Load(path string) (Config, error) {
 }
 
 func (c Config) Validate() error {
+	if b := c.Bandwidth; b != nil {
+		if !filepath.IsAbs(b.LogPath) || filepath.Ext(b.LogPath) != ".log" || !filepath.IsAbs(b.SQLitePath) || b.LogPath == b.SQLitePath {
+			return errors.New("bandwidth requires an absolute .log path and a distinct absolute SQLite path")
+		}
+		if _, err := time.LoadLocation(b.Timezone); b.Timezone == "" || b.Timezone == "Local" || err != nil {
+			return errors.New("bandwidth.timezone must be an explicit IANA timezone")
+		}
+	}
 	if _, _, err := net.SplitHostPort(c.Server.Listen); err != nil {
 		return fmt.Errorf("invalid server.listen: %w", err)
 	}

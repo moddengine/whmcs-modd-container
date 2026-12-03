@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/moddengine/whmcs-container-controller/internal/api"
+	"github.com/moddengine/whmcs-container-controller/internal/bandwidth"
 	"github.com/moddengine/whmcs-container-controller/internal/caddy"
 	"github.com/moddengine/whmcs-container-controller/internal/certificate"
 	"github.com/moddengine/whmcs-container-controller/internal/config"
@@ -106,6 +107,7 @@ func main() {
 		Caddy: caddy.Adapter{
 			Dir: cfg.Caddy.ServiceConfigDir, SuspensionRoot: cfg.Caddy.SuspensionRoot, ActiveTemplate: cfg.Caddy.ActiveTemplate,
 			ValidateCommand: cfg.Caddy.ValidateCommand, ReloadCommand: cfg.Caddy.ReloadCommand,
+			Bandwidth: cfg.Bandwidth != nil,
 		},
 		Health: healthcheck.Checker{
 			Path: cfg.Deployment.HealthPath, Attempts: cfg.Deployment.HealthAttempts,
@@ -117,15 +119,33 @@ func main() {
 	controllerContext, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	manager.Context = controllerContext
-	manager.StartDNSWorker()
 	if err := manager.RecoverInterrupted(); err != nil {
 		fatal(fmt.Errorf("recover interrupted operations: %w", err))
 	}
+	var collector *bandwidth.Collector
+	if b := cfg.Bandwidth; b != nil {
+		zone, err := time.LoadLocation(b.Timezone)
+		if err != nil {
+			fatal(err)
+		}
+		collector, err = bandwidth.Open(controllerContext, b.LogPath, b.SQLitePath, zone, time.Now())
+		if err != nil {
+			fatal(fmt.Errorf("open bandwidth database: %w", err))
+		}
+		defer collector.Close()
+	}
+	if err := manager.Caddy.ReconcileBandwidth(controllerContext); err != nil {
+		fatal(fmt.Errorf("configure Caddy bandwidth logging: %w", err))
+	}
+	if collector != nil {
+		go collector.Run(controllerContext, logger)
+	}
+	manager.StartDNSWorker()
 	manager.StartBulkUpgradeWorker()
 	manager.StartCertificateWorker()
 	handler := (&api.API{
 		Manager: manager, Config: cfg, Context: controllerContext, Token: token, Logger: logger,
-		Version: version, Commit: commit, BuildDate: buildDate, DockerAPI: dockerAPI,
+		Version: version, Commit: commit, BuildDate: buildDate, DockerAPI: dockerAPI, Bandwidth: collector,
 	}).Handler()
 	server := &http.Server{
 		Addr: cfg.Server.Listen, Handler: handler,

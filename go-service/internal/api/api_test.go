@@ -2,17 +2,65 @@ package api
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/moddengine/whmcs-container-controller/internal/bandwidth"
+	"github.com/moddengine/whmcs-container-controller/internal/caddy"
 	"github.com/moddengine/whmcs-container-controller/internal/model"
 	"github.com/moddengine/whmcs-container-controller/internal/service"
 	"github.com/moddengine/whmcs-container-controller/internal/state"
 )
+
+func TestBandwidthEndpointRequiresCredentialsAndReportsMeteredHosts(t *testing.T) {
+	root := t.TempDir()
+	logPath := filepath.Join(root, "access.log")
+	if err := os.WriteFile(logPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	adapter := caddy.Adapter{Dir: root, Bandwidth: true, ActiveTemplate: "{hostnames} {\n reverse_proxy unix//run/{service_id}-{slot}/{socket_name}\n}\n", ValidateCommand: []string{"true"}, ReloadCommand: []string{"true"}}
+	if err := adapter.Active(t.Context(), "whmcs-123", []string{"example.com"}, "blue", "http.sock"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	collector, err := bandwidth.Open(t.Context(), logPath, filepath.Join(root, "bandwidth.sqlite"), time.UTC, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer collector.Close()
+	controller := (&API{Token: "secret", Logger: slog.Default(), Bandwidth: collector, Manager: &service.Manager{Caddy: adapter}}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/v1/usage/bandwidth", nil)
+	response := httptest.NewRecorder()
+	controller.ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated request returned %d", response.Code)
+	}
+	request.Header.Set("Authorization", "Bearer secret")
+	response = httptest.NewRecorder()
+	controller.ServeHTTP(response, request)
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("uninitialized collector returned %d", response.Code)
+	}
+	if err := collector.Collect(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	controller.ServeHTTP(response, request)
+	var snapshot bandwidth.Snapshot
+	if err := json.NewDecoder(response.Body).Decode(&snapshot); err != nil || response.Code != http.StatusOK || len(snapshot.Services) != 1 {
+		t.Fatalf("response = %d, %+v, %v", response.Code, snapshot, err)
+	}
+	usage, ok := snapshot.Services[0].Hostnames["example.com"]
+	if !ok || usage.Today.DownloadBytes != 0 {
+		t.Fatalf("empty metered hostname usage = %+v, %v", usage, ok)
+	}
+}
 
 func TestImagePullStatus(t *testing.T) {
 	controller := &API{}

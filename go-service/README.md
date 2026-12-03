@@ -69,3 +69,27 @@ history, and closes normally after sending the final `deleted` snapshot. See
 WHMCS can supply optional `matomo_id` on Provision/Deploy and Resume. The controller
 persists and reuses it for container environment delivery; omission preserves it
 and 0 clears it. See [container runtime](docs/container-runtime.md#matomo-site-id).
+
+## Bandwidth reporting
+
+Configure the optional `[bandwidth]` section in `config.example.toml` with the
+WHMCS timezone, a host path to the Caddy log, and a persistent SQLite path.
+`modd-host-playbook` configures the writer and paths when bandwidth is enabled.
+For a standalone install, add a global Caddy logger with
+`include http.log.access.modd_bandwidth`. Write to a private shared `.log` file
+and use Caddy's filter encoder wrapping JSON with `time_format rfc3339_nano`.
+Retain `ts`, `logger`, `request.host`, `bytes_read`, and `size` and remove
+client addresses, URIs, headers, and TLS details. Set `roll_minutes 0`,
+`roll_size 16MiB`, `roll_uncompressed`, `roll_keep 128`, and `roll_keep_for 72h`.
+Use a dedicated directory since the controller removes consumed rotations.
+
+The controller adds this logging to its generated proxy routes and collects
+the log every minute. `GET /v1/usage/bandwidth` returns today's totals and
+month-to-date totals by service and hostname. The SQLite database stores
+365 completed local days plus today. History starts when collection is enabled.
+Back up the database with the controller state. A detected log gap makes that
+month unavailable for import. Collector errors appear in the controller log.
+
+Enable **Update Usage Statistics** in WHMCS to import the month-to-date
+download total for the live domain, `www`, and staging. Use a product with
+overage billing disabled when piloting usage reporting.

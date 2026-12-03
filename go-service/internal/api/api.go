@@ -22,6 +22,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/moddengine/whmcs-container-controller/internal/bandwidth"
 	"github.com/moddengine/whmcs-container-controller/internal/config"
 	dockeradapter "github.com/moddengine/whmcs-container-controller/internal/docker"
 	"github.com/moddengine/whmcs-container-controller/internal/model"
@@ -41,6 +42,7 @@ type API struct {
 	Commit    string
 	BuildDate string
 	DockerAPI string
+	Bandwidth *bandwidth.Collector
 	pullMu    sync.RWMutex
 	pull      imagePullStatus
 }
@@ -55,6 +57,7 @@ func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", a.health)
 	mux.HandleFunc("GET /v1/info", a.info)
+	mux.HandleFunc("GET /v1/usage/bandwidth", a.bandwidthUsage)
 	mux.HandleFunc("GET /v1/image/versions", a.versions)
 	mux.HandleFunc("GET /v1/image/pull", a.pullImageStatus)
 	mux.HandleFunc("POST /v1/image/pull", a.pullImage)
@@ -76,6 +79,29 @@ func (a *API) Handler() http.Handler {
 
 func (a *API) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (a *API) bandwidthUsage(w http.ResponseWriter, r *http.Request) {
+	if a.Bandwidth == nil {
+		writeJSON(w, http.StatusNotFound, errorBody("bandwidth_disabled", "bandwidth collection is disabled", requestID(r)))
+		return
+	}
+	hosts, err := a.Manager.Caddy.MeteredHosts()
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	snapshot, err := a.Bandwidth.Snapshot(r.Context(), time.Now(), hosts)
+	if errors.Is(err, bandwidth.ErrUnavailable) {
+		writeJSON(w, http.StatusServiceUnavailable, errorBody("bandwidth_unavailable", err.Error(), requestID(r)))
+		return
+	}
+	if err != nil {
+		a.writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, snapshot)
 }
 
 func (a *API) info(w http.ResponseWriter, r *http.Request) {

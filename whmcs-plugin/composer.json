@@ -13,6 +13,7 @@
     "scripts": {
         "test": [
             "@php -d zend.assertions=1 -d assert.exception=1 tests/api_client.php",
+            "@php -d zend.assertions=1 -d assert.exception=1 tests/bandwidth.php",
             "@php -d zend.assertions=1 -d assert.exception=1 tests/service_module.php",
             "@php -d zend.assertions=1 -d assert.exception=1 tests/addon.php",
             "@php -d zend.assertions=1 -d assert.exception=1 tests/install.php",

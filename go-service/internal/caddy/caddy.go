@@ -12,6 +12,7 @@ import (
 )
 
 var socketPattern = regexp.MustCompile(`reverse_proxy unix/(/[^ \r\n}]+)`)
+var serviceFragment = regexp.MustCompile(`^whmcs-[1-9][0-9]*\.caddy$`)
 
 type Adapter struct {
 	Dir             string
@@ -19,6 +20,7 @@ type Adapter struct {
 	ActiveTemplate  string
 	ValidateCommand []string
 	ReloadCommand   []string
+	Bandwidth       bool
 }
 
 func (a Adapter) Path(id string) string { return filepath.Join(a.Dir, id+".caddy") }
@@ -34,6 +36,13 @@ func (a Adapter) Active(ctx context.Context, id string, domains []string, slot, 
 		"{slot}", slot,
 		"{socket_name}", socketName,
 	).Replace(a.ActiveTemplate)
+	if a.Bandwidth {
+		var err error
+		content, _, err = bandwidthSite(content, id, true)
+		if err != nil {
+			return err
+		}
+	}
 	for _, domain := range domains {
 		fmt.Fprintf(&mapping, "%s %s\n", domain, socket)
 	}
@@ -86,12 +95,19 @@ func (a Adapter) replace(ctx context.Context, id, content, mapping string) error
 	if err := os.MkdirAll(a.Dir, 0750); err != nil {
 		return err
 	}
-	paths := []string{a.Path(id), a.mapPath(id)}
-	contents := []string{content, mapping}
+	return a.replacePaths(ctx, []string{a.Path(id), a.mapPath(id)}, []string{content, mapping})
+}
+
+func (a Adapter) replacePaths(ctx context.Context, paths, contents []string) error {
 	old := make([][]byte, len(paths))
 	oldErr := make([]error, len(paths))
 	for i, path := range paths {
 		old[i], oldErr[i] = os.ReadFile(path)
+		if oldErr[i] != nil && !errors.Is(oldErr[i], os.ErrNotExist) {
+			return oldErr[i]
+		}
+	}
+	for i, path := range paths {
 		if err := replaceFile(path, contents[i]); err != nil {
 			restoreFiles(paths[:i], old[:i], oldErr[:i])
 			return err
@@ -103,6 +119,100 @@ func (a Adapter) replace(ctx context.Context, id, content, mapping string) error
 		return err
 	}
 	return nil
+}
+
+// ReconcileBandwidth patches installed proxy fragments in one validated reload.
+// The installed fragments are authoritative if a deployment was interrupted.
+func (a Adapter) ReconcileBandwidth(ctx context.Context) error {
+	var paths, contents []string
+	err := a.eachProxySite(func(id, path, content string) error {
+		updated, _, err := bandwidthSite(content, id, a.Bandwidth)
+		if err != nil {
+			return err
+		}
+		if updated != content {
+			paths = append(paths, path)
+			contents = append(contents, updated)
+		}
+		return nil
+	})
+	if err != nil || len(paths) == 0 {
+		return err
+	}
+	return a.replacePaths(ctx, paths, contents)
+}
+
+func (a Adapter) MeteredHosts() (map[string][]string, error) {
+	hosts := make(map[string][]string)
+	err := a.eachProxySite(func(id, _ string, content string) error {
+		if !strings.Contains(content, bandwidthLine(id)) {
+			return nil
+		}
+		_, names, err := bandwidthSite(content, id, true)
+		if err == nil {
+			hosts[id] = names
+		}
+		return err
+	})
+	return hosts, err
+}
+
+func (a Adapter) eachProxySite(visit func(id, path, content string) error) error {
+	entries, err := os.ReadDir(a.Dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !serviceFragment.MatchString(entry.Name()) {
+			continue
+		}
+		path := filepath.Join(a.Dir, entry.Name())
+		content, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if socketPattern.Match(content) {
+			if err := visit(strings.TrimSuffix(entry.Name(), ".caddy"), path, string(content)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func bandwidthLine(id string) string { return "\tlog modd_bandwidth." + id + "\n" }
+
+func bandwidthSite(content, id string, enabled bool) (string, []string, error) {
+	marker := bandwidthLine(id)
+	if !enabled {
+		return strings.Replace(content, marker, "", 1), nil, nil
+	}
+	var position int
+	for header := range strings.SplitAfterSeq(content, "\n") {
+		position += len(header)
+		line := strings.TrimSpace(header)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if addresses, ok := strings.CutSuffix(line, " {"); ok {
+			hosts := strings.Split(addresses, ",")
+			for i, host := range hosts {
+				hosts[i] = strings.TrimSpace(host)
+				if hosts[i] == "" || strings.ContainsAny(hosts[i], " /\t:{}") {
+					return "", nil, fmt.Errorf("bandwidth route for %s requires a hostname-only site header", id)
+				}
+			}
+			if !strings.HasPrefix(content[position:], marker) {
+				content = content[:position] + marker + content[position:]
+			}
+			return content, hosts, nil
+		}
+		break
+	}
+	return "", nil, fmt.Errorf("bandwidth route for %s requires a hostname-only site header", id)
 }
 
 func replaceFile(path, content string) error {

@@ -34,6 +34,19 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/JSONObject" }
         "401": { $ref: "#/components/responses/Error" }
+  /v1/usage/bandwidth:
+    get:
+      summary: Get today and month-to-date bandwidth for this controller
+      operationId: bandwidthUsage
+      responses:
+        "200":
+          description: Latest complete snapshot for the current local date
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BandwidthSnapshot" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/image/versions:
     get:
       summary: List locally available image versions
@@ -308,6 +321,38 @@ components:
         type: string
         pattern: '^whmcs-[1-9][0-9]*$'
   schemas:
+    BandwidthSnapshot:
+      type: object
+      required: [date, timezone, coverage_started_at, collected_at, services]
+      properties:
+        date: { type: string, format: date }
+        timezone: { type: string, example: Australia/Melbourne }
+        coverage_started_at: { type: string, format: date-time }
+        collected_at: { type: string, format: date-time }
+        services:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/BandwidthUsage"
+              - type: object
+                required: [service_id, hostnames]
+                properties:
+                  service_id: { type: string, example: whmcs-123 }
+                  hostnames:
+                    type: object
+                    additionalProperties: { $ref: "#/components/schemas/BandwidthUsage" }
+    BandwidthUsage:
+      type: object
+      required: [today, month_to_date]
+      properties:
+        today: { $ref: "#/components/schemas/BandwidthBytes" }
+        month_to_date: { $ref: "#/components/schemas/BandwidthBytes" }
+    BandwidthBytes:
+      type: object
+      required: [upload_bytes, download_bytes]
+      properties:
+        upload_bytes: { type: integer, format: int64, minimum: 0 }
+        download_bytes: { type: integer, format: int64, minimum: 0 }
     ImagePullStatus:
       type: object
       additionalProperties: false

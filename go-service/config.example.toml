@@ -27,6 +27,12 @@ active_template = """
 validate_command = ["docker", "exec", "caddy", "caddy", "validate", "--config", "/etc/caddy/Caddyfile"]
 reload_command = ["docker", "exec", "caddy", "caddy", "reload", "--config", "/etc/caddy/Caddyfile"]
 
+# Opt in after configuring the shared Caddy writer (see go-service/README.md).
+# [bandwidth]
+# log_path = "/var/log/modd-hosting/bandwidth/access.log"
+# sqlite_path = "/var/lib/modd-hosting/bandwidth.sqlite"
+# timezone = "Australia/Melbourne"
+
 [docker]
 network = "udo-net"
 image_repository = "whmcs-runtime"
