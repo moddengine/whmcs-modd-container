@@ -34,7 +34,6 @@ import (
 )
 
 var (
-	serviceIDPattern   = regexp.MustCompile(`^whmcs-[1-9][0-9]*$`)
 	labelPattern       = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 	packageCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 )
@@ -114,13 +113,6 @@ type dnsRecordRequest struct {
 	values                   []string
 }
 
-func ValidateServiceID(id string) error {
-	if !serviceIDPattern.MatchString(id) {
-		return fmt.Errorf("service id must match %s", serviceIDPattern)
-	}
-	return nil
-}
-
 func NormalizeDomain(domain string) (string, error) {
 	domain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
 	if len(domain) == 0 || len(domain) > 253 {
@@ -170,7 +162,7 @@ func normalizePackage(values map[string]string) (map[string]string, error) {
 }
 
 func (m *Manager) Provision(ctx context.Context, id string, req model.ProvisionRequest, requestID string) (*model.Status, bool, error) {
-	if err := ValidateServiceID(id); err != nil {
+	if err := model.ValidateServiceID(id); err != nil {
 		return nil, false, badRequest(err)
 	}
 	mainDomain, err := NormalizeDomain(req.MainDomain)
@@ -771,7 +763,7 @@ func (m *Manager) QueueBulkUpgrade(ctx context.Context, req model.BulkUpgradeReq
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, id := range req.ServiceIDs {
-		if err := ValidateServiceID(id); err != nil {
+		if err := model.ValidateServiceID(id); err != nil {
 			return nil, badRequest(err)
 		}
 		if seen[id] {
@@ -1892,7 +1884,7 @@ func withHealth(deploy model.Deploy, health string) model.Deploy {
 }
 
 func (m *Manager) Get(ctx context.Context, id string) (*model.Status, error) {
-	if err := ValidateServiceID(id); err != nil {
+	if err := model.ValidateServiceID(id); err != nil {
 		return nil, badRequest(err)
 	}
 	service, err := m.liveService(id)
@@ -1904,7 +1896,7 @@ func (m *Manager) Get(ctx context.Context, id string) (*model.Status, error) {
 }
 
 func (m *Manager) MonitorSnapshot(ctx context.Context, id string) (model.MonitorSnapshot, bool, error) {
-	if err := ValidateServiceID(id); err != nil {
+	if err := model.ValidateServiceID(id); err != nil {
 		return model.MonitorSnapshot{}, false, badRequest(err)
 	}
 	service, err := m.Repo.Get(id)
@@ -2101,7 +2093,7 @@ func phaseMessage(phase, target, live string) string {
 }
 
 func (m *Manager) liveService(id string) (model.Service, error) {
-	if err := ValidateServiceID(id); err != nil {
+	if err := model.ValidateServiceID(id); err != nil {
 		return model.Service{}, badRequest(err)
 	}
 	service, err := m.Repo.Get(id)

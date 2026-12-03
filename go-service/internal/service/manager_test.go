@@ -1485,11 +1485,11 @@ func TestSupersededHealthResultIsIgnored(t *testing.T) {
 }
 
 func TestServiceID(t *testing.T) {
-	if err := ValidateServiceID("whmcs-123"); err != nil {
+	if err := model.ValidateServiceID("whmcs-123"); err != nil {
 		t.Fatal(err)
 	}
 	for _, invalid := range []string{"123", "whmcs-0", "whmcs-1/../../x"} {
-		if ValidateServiceID(invalid) == nil {
+		if model.ValidateServiceID(invalid) == nil {
 			t.Fatalf("accepted invalid service ID %q", invalid)
 		}
 	}

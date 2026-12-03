@@ -45,7 +45,7 @@ func TestCollectAcrossRotationRestartAndMonthBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(logPath, old+partial)
-	rotated := filepath.Join(dir, "access-2026-11-30T12-59-59.000-time.log")
+	rotated := filepath.Join(dir, "access-2026-11-30T12-59-59.000-time_1.log")
 	if err := os.Rename(logPath, rotated); err != nil {
 		t.Fatal(err)
 	}
@@ -199,5 +199,36 @@ func TestKeepsTodayAnd365CompletedDays(t *testing.T) {
 	}
 	if oldest != "2025-12-03" || days != 2 {
 		t.Fatalf("retained %d daily rows starting on %s", days, oldest)
+	}
+}
+
+func TestReactivatedLoggingWithholdsIncompleteMonth(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "access.log")
+	if err := os.WriteFile(logPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 3, 11, 0, 0, 0, time.UTC)
+	collector, err := Open(ctx, logPath, filepath.Join(dir, "usage.sqlite"), time.UTC, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer collector.Close()
+	if err := collector.MarkCoverageInterrupted(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := collector.Collect(ctx, now); err != nil {
+		t.Fatalf("first activation: %v", err)
+	}
+	resumed := now.Add(time.Hour)
+	if err := collector.MarkCoverageInterrupted(ctx, resumed); err != nil {
+		t.Fatal(err)
+	}
+	if err := collector.Collect(ctx, resumed); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("reactivated collection = %v", err)
+	}
+	if _, err := collector.Snapshot(ctx, resumed, nil); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("reactivated snapshot = %v", err)
 	}
 }

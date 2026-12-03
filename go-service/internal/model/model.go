@@ -1,6 +1,19 @@
 package model
 
-import "time"
+import (
+	"fmt"
+	"regexp"
+	"time"
+)
+
+var serviceIDPattern = regexp.MustCompile(`^whmcs-[1-9][0-9]*$`)
+
+func ValidateServiceID(id string) error {
+	if !serviceIDPattern.MatchString(id) {
+		return fmt.Errorf("service id must match %s", serviceIDPattern)
+	}
+	return nil
+}
 
 const (
 	Active     = "active"

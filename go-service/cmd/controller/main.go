@@ -123,6 +123,7 @@ func main() {
 		fatal(fmt.Errorf("recover interrupted operations: %w", err))
 	}
 	var collector *bandwidth.Collector
+	var markCoverageInterrupted func() error
 	if b := cfg.Bandwidth; b != nil {
 		zone, err := time.LoadLocation(b.Timezone)
 		if err != nil {
@@ -133,8 +134,9 @@ func main() {
 			fatal(fmt.Errorf("open bandwidth database: %w", err))
 		}
 		defer collector.Close()
+		markCoverageInterrupted = func() error { return collector.MarkCoverageInterrupted(controllerContext, time.Now()) }
 	}
-	if err := manager.Caddy.ReconcileBandwidth(controllerContext); err != nil {
+	if err := manager.Caddy.ReconcileBandwidth(controllerContext, markCoverageInterrupted); err != nil {
 		fatal(fmt.Errorf("configure Caddy bandwidth logging: %w", err))
 	}
 	if collector != nil {

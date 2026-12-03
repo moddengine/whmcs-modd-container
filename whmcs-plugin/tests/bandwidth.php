@@ -45,6 +45,8 @@ namespace {
 
     $now = strtotime('2026-12-03T00:00:15Z');
     $snapshot = [
+        'date' => '2026-12-03',
+        'timezone' => 'UTC',
         'collected_at' => '2026-12-03T00:00:00.123456789Z',
         'services' => [
             ['service_id' => 'whmcs-123', 'month_to_date' => ['upload_bytes' => 9000000, 'download_bytes' => 3145727]],
@@ -69,6 +71,13 @@ namespace {
     try {
         moddhosting_import_bandwidth(5, $snapshot, $now + 600);
         assert(false, 'a stale snapshot must be rejected');
+    } catch (UnexpectedValueException) {
+        assert(Connection::$services === $imported);
+    }
+    $yesterday = ['date' => '2026-12-02', 'collected_at' => '2026-12-02T23:59:45Z'] + $snapshot;
+    try {
+        moddhosting_import_bandwidth(5, $yesterday, $now);
+        assert(false, 'a previous day must be rejected even within the freshness window');
     } catch (UnexpectedValueException) {
         assert(Connection::$services === $imported);
     }

@@ -8,6 +8,7 @@ require (
 	github.com/docker/cli v29.5.1+incompatible
 	github.com/docker/docker v28.5.2+incompatible
 	github.com/pelletier/go-toml/v2 v2.2.4
+	golang.org/x/sys v0.45.0
 	modernc.org/sqlite v1.49.1
 )
 
@@ -42,7 +43,6 @@ require (
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.44.0 // indirect
 	go.opentelemetry.io/otel/metric v1.44.0 // indirect
 	go.opentelemetry.io/otel/trace v1.44.0 // indirect
-	golang.org/x/sys v0.45.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	gotest.tools/v3 v3.5.2 // indirect
 	modernc.org/libc v1.72.0 // indirect

@@ -8,15 +8,23 @@ use WHMCS\Database\Capsule;
 function moddhosting_import_bandwidth(int $serverId, array $snapshot, int $now): void
 {
     $collectedAt = $snapshot['collected_at'] ?? null;
+    $date = $snapshot['date'] ?? null;
+    $timezone = $snapshot['timezone'] ?? null;
     $services = $snapshot['services'] ?? null;
     if (!is_string($collectedAt)
         || preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/D', $collectedAt) !== 1
+        || !is_string($date) || !is_string($timezone)
         || !is_array($services) || !array_is_list($services)) {
         throw new \UnexpectedValueException('Controller returned an invalid bandwidth snapshot.');
     }
     $timestamp = strtotime($collectedAt);
     if ($timestamp === false || abs($now - $timestamp) > 300) {
         throw new \UnexpectedValueException('Controller returned a stale bandwidth snapshot.');
+    }
+    $zone = new \DateTimeZone($timezone);
+    $localDate = static fn(int $time): string => (new \DateTimeImmutable('@' . $time))->setTimezone($zone)->format('Y-m-d');
+    if ($localDate($now) !== $date || $localDate($timestamp) !== $date) {
+        throw new \UnexpectedValueException('Controller returned bandwidth for a different date.');
     }
 
     $usage = [];

@@ -9,10 +9,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/moddengine/whmcs-container-controller/internal/model"
 )
 
 var socketPattern = regexp.MustCompile(`reverse_proxy unix/(/[^ \r\n}]+)`)
-var serviceFragment = regexp.MustCompile(`^whmcs-[1-9][0-9]*\.caddy$`)
 
 type Adapter struct {
 	Dir             string
@@ -95,26 +96,32 @@ func (a Adapter) replace(ctx context.Context, id, content, mapping string) error
 	if err := os.MkdirAll(a.Dir, 0750); err != nil {
 		return err
 	}
-	return a.replacePaths(ctx, []string{a.Path(id), a.mapPath(id)}, []string{content, mapping})
+	return a.replacePaths(ctx, []fileChange{{path: a.Path(id), contents: content}, {path: a.mapPath(id), contents: mapping}})
 }
 
-func (a Adapter) replacePaths(ctx context.Context, paths, contents []string) error {
-	old := make([][]byte, len(paths))
-	oldErr := make([]error, len(paths))
-	for i, path := range paths {
-		old[i], oldErr[i] = os.ReadFile(path)
-		if oldErr[i] != nil && !errors.Is(oldErr[i], os.ErrNotExist) {
-			return oldErr[i]
+type fileChange struct {
+	path     string
+	contents string
+	previous []byte
+	existed  bool
+}
+
+func (a Adapter) replacePaths(ctx context.Context, files []fileChange) error {
+	for i := range files {
+		old, err := os.ReadFile(files[i].path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
+		files[i].previous, files[i].existed = old, err == nil
 	}
-	for i, path := range paths {
-		if err := replaceFile(path, contents[i]); err != nil {
-			restoreFiles(paths[:i], old[:i], oldErr[:i])
+	for i, file := range files {
+		if err := replaceFile(file.path, file.contents); err != nil {
+			restoreFiles(files[:i])
 			return err
 		}
 	}
 	if err := a.apply(ctx); err != nil {
-		restoreFiles(paths, old, oldErr)
+		restoreFiles(files)
 		_ = a.apply(ctx)
 		return err
 	}
@@ -123,23 +130,34 @@ func (a Adapter) replacePaths(ctx context.Context, paths, contents []string) err
 
 // ReconcileBandwidth patches installed proxy fragments in one validated reload.
 // The installed fragments are authoritative if a deployment was interrupted.
-func (a Adapter) ReconcileBandwidth(ctx context.Context) error {
-	var paths, contents []string
+func (a Adapter) ReconcileBandwidth(ctx context.Context, beforeEnable func() error) error {
+	var files []fileChange
 	err := a.eachProxySite(func(id, path, content string) error {
 		updated, _, err := bandwidthSite(content, id, a.Bandwidth)
 		if err != nil {
 			return err
 		}
 		if updated != content {
-			paths = append(paths, path)
-			contents = append(contents, updated)
+			files = append(files, fileChange{path: path, contents: updated})
 		}
 		return nil
 	})
-	if err != nil || len(paths) == 0 {
+	if err != nil {
 		return err
 	}
-	return a.replacePaths(ctx, paths, contents)
+	if len(files) != 0 {
+		if a.Bandwidth && beforeEnable != nil {
+			if err := beforeEnable(); err != nil {
+				return err
+			}
+		}
+		return a.replacePaths(ctx, files)
+	}
+	if a.Bandwidth {
+		// The controller may have stopped after updating the files but before reloading Caddy.
+		return a.apply(ctx)
+	}
+	return nil
 }
 
 func (a Adapter) MeteredHosts() (map[string][]string, error) {
@@ -163,7 +181,8 @@ func (a Adapter) eachProxySite(visit func(id, path, content string) error) error
 		return err
 	}
 	for _, entry := range entries {
-		if !entry.Type().IsRegular() || !serviceFragment.MatchString(entry.Name()) {
+		id, fragment := strings.CutSuffix(entry.Name(), ".caddy")
+		if !entry.Type().IsRegular() || !fragment || model.ValidateServiceID(id) != nil {
 			continue
 		}
 		path := filepath.Join(a.Dir, entry.Name())
@@ -175,7 +194,7 @@ func (a Adapter) eachProxySite(visit func(id, path, content string) error) error
 			return err
 		}
 		if socketPattern.Match(content) {
-			if err := visit(strings.TrimSuffix(entry.Name(), ".caddy"), path, string(content)); err != nil {
+			if err := visit(id, path, string(content)); err != nil {
 				return err
 			}
 		}
@@ -240,12 +259,12 @@ func replaceFile(path, content string) error {
 	return os.Rename(tmpPath, path)
 }
 
-func restoreFiles(paths []string, contents [][]byte, readErrs []error) {
-	for i, path := range paths {
-		if readErrs[i] == nil {
-			_ = os.WriteFile(path, contents[i], 0640)
+func restoreFiles(files []fileChange) {
+	for _, file := range files {
+		if file.existed {
+			_ = os.WriteFile(file.path, file.previous, 0640)
 		} else {
-			_ = os.Remove(path)
+			_ = os.Remove(file.path)
 		}
 	}
 }

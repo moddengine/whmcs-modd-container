@@ -17,7 +17,7 @@ func TestBandwidthRetrofitsInstalledProxyAndRollsBackInvalidConfig(t *testing.T)
 	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := adapter.ReconcileBandwidth(ctx); err == nil {
+	if err := adapter.ReconcileBandwidth(ctx, nil); err == nil {
 		t.Fatal("invalid configuration was accepted")
 	}
 	content, err := os.ReadFile(path)
@@ -25,11 +25,12 @@ func TestBandwidthRetrofitsInstalledProxyAndRollsBackInvalidConfig(t *testing.T)
 		t.Fatalf("rollback = %q, %v", content, err)
 	}
 	adapter.ValidateCommand = []string{"true"}
-	if err := adapter.ReconcileBandwidth(ctx); err != nil {
+	if err := adapter.ReconcileBandwidth(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := adapter.ReconcileBandwidth(ctx); err != nil {
-		t.Fatal(err)
+	adapter.ReloadCommand = []string{"false"}
+	if err := adapter.ReconcileBandwidth(ctx, nil); err == nil {
+		t.Fatal("startup accepted an installed fragment without reloading Caddy")
 	}
 	content, err = os.ReadFile(path)
 	marker := "\tlog modd_bandwidth.whmcs-123\n"

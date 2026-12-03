@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/moddengine/whmcs-container-controller/internal/model"
 	_ "modernc.org/sqlite"
 )
 
@@ -33,8 +34,7 @@ const (
 
 var (
 	ErrUnavailable = errors.New("bandwidth figures are stale or incomplete")
-	serviceID      = regexp.MustCompile(`^whmcs-[1-9][0-9]*$`)
-	rotationSuffix = regexp.MustCompile(`^-\d{4}-\d{2}-\d{2}T[\d.-]+(?:-(?:time|size))?\.log$`)
+	rotationSuffix = regexp.MustCompile(`^-\d{4}-\d{2}-\d{2}T[\d.-]+(?:-(?:time|size))?(?:_\d+)?\.log$`)
 )
 
 type Collector struct {
@@ -124,6 +124,14 @@ func Open(ctx context.Context, logPath, dbPath string, zone *time.Location, now 
 
 func (c *Collector) Close() error { return c.db.Close() }
 
+// MarkCoverageInterrupted is called before adding logging to already routed sites.
+// The first activation starts new history, but a reactivation can have a gap.
+func (c *Collector) MarkCoverageInterrupted(ctx context.Context, now time.Time) error {
+	_, err := c.db.ExecContext(ctx, `UPDATE collection SET incomplete_through = ? WHERE id = 1 AND collected_at != ''`,
+		now.In(c.zone).Format(monthLayout))
+	return err
+}
+
 func (c *Collector) Run(ctx context.Context, logger *slog.Logger) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -160,7 +168,7 @@ func openSegment(path string) (segment, error) {
 		return segment{}, fmt.Errorf("invalid bandwidth log file %s", path)
 	}
 	stat := info.Sys().(*syscall.Stat_t)
-	return segment{file: file, id: fmt.Sprintf("%d:%d", stat.Dev, stat.Ino), size: info.Size()}, nil
+	return segment{file: file, id: fmt.Sprintf("%d:%d%s", stat.Dev, stat.Ino, fileGeneration(file)), size: info.Size()}, nil
 }
 
 func (c *Collector) Collect(ctx context.Context, now time.Time) error {
@@ -342,7 +350,7 @@ func (c *Collector) decode(line []byte) (dailyKey, Totals, bool, error) {
 		host = name
 	}
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	if !matched || !serviceID.MatchString(id) || host == "" || entry.Timestamp.IsZero() ||
+	if !matched || model.ValidateServiceID(id) != nil || host == "" || entry.Timestamp.IsZero() ||
 		entry.Upload == nil || entry.Download == nil || *entry.Upload < 0 || *entry.Download < 0 {
 		return dailyKey{}, Totals{}, false, errors.New("invalid bandwidth log entry")
 	}

@@ -343,7 +343,7 @@ func (a *API) monitorToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if err := service.ValidateServiceID(id); err != nil {
+	if err := model.ValidateServiceID(id); err != nil {
 		a.writeError(w, r, &service.Error{Code: "invalid_request", Status: 400, Err: err})
 		return
 	}
