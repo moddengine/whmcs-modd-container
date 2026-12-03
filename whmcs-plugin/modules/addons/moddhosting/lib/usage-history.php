@@ -16,7 +16,7 @@ function moddhosting_usage_month(mixed $input, DateTimeImmutable $default): Date
     return new DateTimeImmutable($input . '-01T00:00:00Z');
 }
 
-/** @return array<string, array{emails_sent?: int, storage_used?: int, bandwidth_used?: int}> */
+/** @return array<string, array{emails_sent?: int, storage_used?: float, bandwidth_used?: float}> */
 function moddhosting_usage_history(int $serviceId, DateTimeImmutable $from, DateTimeImmutable $to): array
 {
     $connection = Capsule::connection();
@@ -63,7 +63,7 @@ function moddhosting_usage_history(int $serviceId, DateTimeImmutable $from, Date
     $periods = [];
     foreach ($readings as $reading) {
         $month = gmdate('Y-m', (int) $reading->measured_at);
-        $periods[$month][$reading->metric] ??= (int) $reading->value;
+        $periods[$month][$reading->metric] ??= $reading->metric === 'emails_sent' ? (int) $reading->value : (float) $reading->value;
     }
     return $periods;
 }
@@ -110,20 +110,13 @@ function moddhosting_usage_page(array $vars): void
         }
         $emails = isset($metrics['emails_sent']) ? number_format($metrics['emails_sent']) : '—';
         echo '<tr><th scope="row">' . $label . '</th><td>' . $emails . '</td><td>'
-            . moddhosting_usage_bytes($metrics['storage_used'] ?? null) . '</td><td>'
-            . moddhosting_usage_bytes($metrics['bandwidth_used'] ?? null) . '</td></tr>';
+            . moddhosting_usage_megabytes($metrics['storage_used'] ?? null) . '</td><td>'
+            . moddhosting_usage_megabytes($metrics['bandwidth_used'] ?? null) . '</td></tr>';
     }
     echo '</tbody></table></div><p>Each month shows its latest saved reading for each metric. A dash indicates a missing reading.</p>';
 }
 
-function moddhosting_usage_bytes(?int $bytes): string
+function moddhosting_usage_megabytes(?float $megabytes): string
 {
-    if ($bytes === null) {
-        return '—';
-    }
-    $label = number_format($bytes) . ' bytes';
-    if ($bytes >= 1073741824) {
-        return '<span title="' . $label . '">' . number_format($bytes / 1073741824, 2) . ' GiB</span>';
-    }
-    return $label;
+    return $megabytes === null ? '—' : number_format($megabytes, 2) . ' MB';
 }

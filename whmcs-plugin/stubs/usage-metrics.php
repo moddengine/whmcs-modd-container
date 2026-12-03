@@ -67,13 +67,13 @@ namespace WHMCS\UsageBilling\Metrics {
     final class Usage implements UsageInterface
     {
         public function __construct(
-            private int $value,
+            private int|float $value,
             ?int $collectedAt = null,
             private ?int $startAt = null,
             private ?int $endAt = null,
         ) {}
 
-        public function value(): int { return $this->value; }
+        public function value(): int|float { return $this->value; }
         public function startAt(): ?int { return $this->startAt; }
         public function endAt(): ?int { return $this->endAt; }
     }
@@ -87,5 +87,5 @@ namespace WHMCS\UsageBilling\Metrics\Units {
         public function __construct(string $name) {}
     }
 
-    final class Bytes implements UnitInterface {}
+    final class MegaBytes implements UnitInterface {}
 }

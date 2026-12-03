@@ -117,14 +117,19 @@ domain changes the tenant used for future readings.
   setup. WHMCS keeps a total for each UTC calendar month as polling runs.
   The endpoint supplies the current month, so closed months retain the last
   successful reading collected during that month.
-- **Storage Used** (`storage_used`) reports current dataset usage in bytes
+- **Storage Used** (`storage_used`) reports current dataset usage in megabytes
   from the hosting controller. WHMCS keeps the latest reading in each UTC
   calendar month for month-to-month comparison.
-- **Bandwidth Used** (`bandwidth_used`) reports month-to-date HTTP download
-  bytes across the live domain, `www`, and staging. The controller's reporting
+- **Bandwidth Used** (`bandwidth_used`) reports month-to-date HTTP downloads in
+  megabytes across the live domain, `www`, and staging. The controller's reporting
   timezone defines the month. WHMCS stores the latest successful reading for
   each month from the first collection onward. The daily bandwidth import
   updates the service's standard bandwidth field in whole megabytes.
+
+WHMCS uses 1,048,576 bytes per megabyte for these metrics. Subsequent polls
+refresh the current month's values in megabytes under the existing metric
+IDs. Older readings retain their stored values. The Central account-info
+response reports storage and bandwidth in bytes.
 
 Enable the metrics under the product's **Module Settings** to display them to
 clients. For reporting, you can leave them unpriced. WHMCS adds unbilled

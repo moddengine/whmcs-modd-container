@@ -219,7 +219,7 @@ namespace {
     use WHMCS\Database\Capsule;
     use Illuminate\Database\Schema\Builder;
     use WHMCS\UsageBilling\Contracts\Metrics\MetricInterface;
-    use WHMCS\UsageBilling\Metrics\Units\Bytes;
+    use WHMCS\UsageBilling\Metrics\Units\MegaBytes;
 
     define("WHMCS", true);
     function logModuleCall(string $module, string $action, mixed $request, mixed $response, mixed $data = "", array $variablesToMask = []): void
@@ -632,7 +632,7 @@ namespace {
         ['id' => 129, 'server' => 1, 'domain' => 'Duplicate.Example'],
     ];
     $controllerServices = [
-        ['id' => 'whmcs-123', 'dataset_exists' => true, 'dataset_used_bytes' => 1048576],
+        ['id' => 'whmcs-123', 'dataset_exists' => true, 'dataset_used_bytes' => 1572864],
         ['id' => 'whmcs-124', 'dataset_exists' => true, 'dataset_used_bytes' => 0],
         ['id' => 'whmcs-125', 'dataset_exists' => false, 'dataset_used_bytes' => 0],
         ['id' => 'whmcs-127', 'dataset_exists' => true, 'dataset_used_bytes' => 2097152],
@@ -644,7 +644,7 @@ namespace {
             'date' => $day,
             'timezone' => 'Australia/Melbourne',
             'services' => [
-                ['service_id' => 'whmcs-123', 'month_to_date' => ['upload_bytes' => 9000, 'download_bytes' => 3145727]],
+                ['service_id' => 'whmcs-123', 'month_to_date' => ['upload_bytes' => 9000, 'download_bytes' => 2883584]],
                 ['service_id' => 'whmcs-124', 'month_to_date' => ['download_bytes' => 0]],
                 ['service_id' => 'whmcs-127', 'month_to_date' => ['download_bytes' => 234]],
                 ['service_id' => 'whmcs-128', 'month_to_date' => ['download_bytes' => 123]],
@@ -669,9 +669,9 @@ namespace {
     assert($definitions['emails_sent']->systemName() === 'emails_sent');
     assert($definitions['emails_sent']->type() === MetricInterface::TYPE_PERIOD_MONTH);
     assert($definitions['storage_used']->type() === MetricInterface::TYPE_PERIOD_MONTH);
-    assert($definitions['storage_used']->units() instanceof Bytes);
+    assert($definitions['storage_used']->units() instanceof MegaBytes);
     assert($definitions['bandwidth_used']->type() === MetricInterface::TYPE_PERIOD_MONTH);
-    assert($definitions['bandwidth_used']->units() instanceof Bytes);
+    assert($definitions['bandwidth_used']->units() instanceof MegaBytes);
     assert($definitions['emails_sent']->usage() === null);
 
     $provider = moddhosting_MetricProvider($params + ['serverid' => 1]);
@@ -682,8 +682,8 @@ namespace {
     assert($usageRequests === [123, 124, 125, 126]);
     assert(array_keys($usage) === ['example.com', 'second.example', 'third.example']);
     assert($usage['example.com']['emails_sent']->usage()->value() === 42);
-    assert($usage['example.com']['storage_used']->usage()->value() === 1048576);
-    assert($usage['example.com']['bandwidth_used']->usage()->value() === 3145727);
+    assert($usage['example.com']['storage_used']->usage()->value() === 1.5);
+    assert($usage['example.com']['bandwidth_used']->usage()->value() === 2.75);
     foreach ($usage['example.com'] as $key => $metric) {
         $expectedMonth = $key === 'bandwidth_used' ? date('Y-m') : $month;
         assert(gmdate('Y-m-d H:i:s', $metric->usage()->startAt()) === $expectedMonth . '-01 00:00:00');
@@ -704,7 +704,7 @@ namespace {
     $usageResponses = [[503, '{}']];
     $manual = $provider->tenantUsage('example.com');
     assert(array_keys($manual) === ['storage_used']);
-    assert($manual['storage_used']->usage()->value() === 1048576);
+    assert($manual['storage_used']->usage()->value() === 1.5);
     assert(moddhosting_email_usage([123]) === [123 => 42]);
     $bandwidthResponse = [503, '{}'];
     assert($provider->tenantUsage('second.example') === []);
@@ -723,7 +723,7 @@ namespace {
     $bandwidthResponse = [200, json_encode($bandwidthReading($metricClock, '2027-01-01'), JSON_THROW_ON_ERROR)];
     $usageResponses = [[503, '{}']];
     $manual = $provider->tenantUsage('example.com');
-    assert($manual['bandwidth_used']->usage()->value() === 3145727);
+    assert($manual['bandwidth_used']->usage()->value() === 2.75);
     assert(gmdate('Y-m-d H:i:s', $manual['bandwidth_used']->usage()->startAt()) === '2027-01-01 00:00:00');
     assert(gmdate('Y-m-d H:i:s', $manual['storage_used']->usage()->startAt()) === '2026-12-01 00:00:00');
     unset($metricClock);

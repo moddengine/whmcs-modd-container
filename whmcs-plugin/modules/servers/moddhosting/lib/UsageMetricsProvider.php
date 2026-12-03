@@ -9,7 +9,7 @@ use WHMCS\Database\Capsule;
 use WHMCS\UsageBilling\Contracts\Metrics\MetricInterface;
 use WHMCS\UsageBilling\Contracts\Metrics\ProviderInterface;
 use WHMCS\UsageBilling\Metrics\Metric;
-use WHMCS\UsageBilling\Metrics\Units\Bytes;
+use WHMCS\UsageBilling\Metrics\Units\MegaBytes;
 use WHMCS\UsageBilling\Metrics\Units\WholeNumber;
 use WHMCS\UsageBilling\Metrics\Usage;
 
@@ -25,8 +25,8 @@ final class UsageMetricsProvider implements ProviderInterface
     {
         return [
             'emails_sent' => new Metric('emails_sent', 'Emails Sent', MetricInterface::TYPE_PERIOD_MONTH, new WholeNumber('Emails')),
-            'storage_used' => new Metric('storage_used', 'Storage Used', MetricInterface::TYPE_PERIOD_MONTH, new Bytes()),
-            'bandwidth_used' => new Metric('bandwidth_used', 'Bandwidth Used', MetricInterface::TYPE_PERIOD_MONTH, new Bytes()),
+            'storage_used' => new Metric('storage_used', 'Storage Used', MetricInterface::TYPE_PERIOD_MONTH, new MegaBytes()),
+            'bandwidth_used' => new Metric('bandwidth_used', 'Bandwidth Used', MetricInterface::TYPE_PERIOD_MONTH, new MegaBytes()),
         ];
     }
 
@@ -61,7 +61,7 @@ final class UsageMetricsProvider implements ProviderInterface
             }
             if (isset($bandwidth['downloads'][$id])) {
                 $usage[$domain]['bandwidth_used'] = $metrics['bandwidth_used']->withUsage(
-                    $this->monthlyUsage($bandwidth['downloads'][$id], $bandwidth['collected_at'], $bandwidth['month']),
+                    $this->monthlyUsage($bandwidth['downloads'][$id] / 1048576, $bandwidth['collected_at'], $bandwidth['month']),
                 );
             }
             if ($relay === null) {
@@ -148,7 +148,7 @@ final class UsageMetricsProvider implements ProviderInterface
             $bytes = $service['dataset_used_bytes'] ?? null;
             if (is_string($id) && preg_match('/^whmcs-([1-9][0-9]*)$/D', $id, $match) === 1
                 && ($service['dataset_exists'] ?? null) === true && is_int($bytes) && $bytes >= 0) {
-                $storage[(int) $match[1]] = $this->monthlyUsage($bytes, $collectedAt);
+                $storage[(int) $match[1]] = $this->monthlyUsage($bytes / 1048576, $collectedAt);
             }
         }
         return $storage;
@@ -211,7 +211,7 @@ final class UsageMetricsProvider implements ProviderInterface
         return $this->monthlyUsage($count, $collectedAt);
     }
 
-    private function monthlyUsage(int $value, int $collectedAt, ?string $month = null): Usage
+    private function monthlyUsage(int|float $value, int $collectedAt, ?string $month = null): Usage
     {
         // Use the same month key as the history view, even if the controller's local month has just changed.
         $start = new DateTimeImmutable(($month ?? gmdate('Y-m', $collectedAt)) . '-01T00:00:00Z');

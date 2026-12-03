@@ -144,9 +144,10 @@ function moddhosting_account_usage(int $serviceID, DateTimeImmutable $now): arra
         }
     }
 
+    $storage = $readings[$month]['storage_used'] ?? null;
     return [
-        'storageUsedBytes' => $readings[$month]['storage_used'] ?? null,
-        'bandwidthUsedBytes' => $bandwidth,
+        'storageUsedBytes' => $storage === null ? null : (int) round($storage * 1048576),
+        'bandwidthUsedBytes' => $bandwidth === null ? null : (int) round($bandwidth * 1048576),
         'bandwidthMonth' => $bandwidthMonth,
         'emailsSent' => $readings[$month]['emails_sent'] ?? null,
     ];
