@@ -76,11 +76,11 @@ as the published `whmcs.system.account-info-secret` secret in ModdEngine Central
 Use a unique value such as the output of `openssl rand -hex 32`.
 
 Central sends a GET request to `/index.php?m=moddhosting&action=account-info&serviceId=<id>`
-with an `Authorization: Bearer <secret>` header. The endpoint reads the service,
+with an `X-Modd-Account-Auth: <secret>` header. The endpoint reads the service,
 its saved storage, download bandwidth, and email usage metrics, its storage
 limit where available, its next due date, the
 **Modd Health** service result, and all domains for that customer. Make sure
-the WHMCS web server passes the Authorization header to PHP. The response
+the WHMCS web server passes `X-Modd-Account-Auth` to PHP and excludes it from request logs. The response
 uses `Cache-Control: private, no-store`.
 
 ## Email relay setup

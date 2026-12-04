@@ -78,7 +78,12 @@ namespace {
         $secret = str_repeat('x', 32);
         $_SERVER['REQUEST_METHOD'] = $argv[1] === 'method' ? 'POST' : 'GET';
         $_GET = ['action' => 'account-info', 'serviceId' => $argv[1] === 'invalid' ? 'no' : '7'];
-        $_SERVER['HTTP_AUTHORIZATION'] = $argv[1] === 'unauthorized' ? '' : 'Bearer ' . $secret;
+        unset($_SERVER['HTTP_AUTHORIZATION'], $_SERVER['HTTP_X_MODD_ACCOUNT_AUTH']);
+        if ($argv[1] === 'authorization-only') {
+            $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $secret;
+        } elseif ($argv[1] !== 'unauthorized') {
+            $_SERVER['HTTP_X_MODD_ACCOUNT_AUTH'] = $argv[1] === 'wrong-secret' ? str_repeat('y', 32) : $secret;
+        }
         register_shutdown_function(static function (): void {
             echo "\n" . http_response_code();
         });
@@ -103,7 +108,7 @@ namespace {
     assert(array_column($account['domains'], 'status') === ['Active', 'Expired', 'Cancelled']);
     assert(array_column($account['domains'], 'expiryDate') === ['2027-02-15', '2025-03-09', null]);
 
-    foreach (['method' => 405, 'unauthorized' => 403, 'invalid' => 400, 'success' => 200] as $scenario => $expected) {
+    foreach (['method' => 405, 'unauthorized' => 403, 'wrong-secret' => 403, 'authorization-only' => 403, 'invalid' => 400, 'success' => 200] as $scenario => $expected) {
         $lines = [];
         exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' ' . escapeshellarg($scenario), $lines, $exitCode);
         assert($exitCode === 0);

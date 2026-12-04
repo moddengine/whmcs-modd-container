@@ -14,8 +14,8 @@ function moddhosting_account_info_endpoint(array $vars): never
         moddhosting_account_info_response(405, ['error' => 'method_not_allowed']);
     }
     $secret = (string) ($vars['accountInfoSecret'] ?? '');
-    $authorization = (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? '');
-    if (strlen($secret) < 32 || !hash_equals('Bearer ' . $secret, $authorization)) {
+    $provided = (string) ($_SERVER['HTTP_X_MODD_ACCOUNT_AUTH'] ?? '');
+    if (strlen($secret) < 32 || !hash_equals($secret, $provided)) {
         moddhosting_account_info_response(403, ['error' => 'forbidden']);
     }
 
