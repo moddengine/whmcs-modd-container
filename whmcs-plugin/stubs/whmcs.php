@@ -42,6 +42,8 @@ namespace WHMCS\Database {
         /** @param list<mixed> $values */
         public function whereIn(string $column, array $values): self {}
 
+        public function whereNull(string $column): self {}
+
         public function orderBy(string $column, string $direction = 'asc'): self {}
 
         public function join(string $table, string $first, string $operator, string $second): self {}

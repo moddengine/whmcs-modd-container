@@ -50,7 +50,7 @@ function moddhosting_account_info_response(int $status, array $body): never
 function moddhosting_account_info(int $serviceID): ?array
 {
     $service = Capsule::table('tblhosting')->where('id', $serviceID)->select(
-        'userid', 'domain', 'nextduedate', 'diskusage', 'disklimit', 'lastupdate',
+        'userid', 'packageid', 'domain', 'nextduedate', 'diskusage', 'disklimit', 'lastupdate',
     )->first();
     if (!$service || (int) $service->userid < 1) {
         return null;
@@ -58,10 +58,9 @@ function moddhosting_account_info(int $serviceID): ?array
 
     $usage = moddhosting_account_usage($serviceID, new DateTimeImmutable('now', new DateTimeZone('UTC')));
     $usedBytes = $usage['storageUsedBytes'];
-    $limit = (int) $service->disklimit;
     if ($usedBytes === null) {
         $used = (int) $service->diskusage;
-        $usedBytes = $used > 0 || ($limit > 0 && moddhosting_account_date((string) $service->lastupdate) !== null)
+        $usedBytes = $used > 0 || ((int) $service->disklimit > 0 && moddhosting_account_date((string) $service->lastupdate) !== null)
             ? $used * 1048576
             : null;
 
@@ -110,7 +109,7 @@ function moddhosting_account_info(int $serviceID): ?array
             'domain' => (string) $service->domain,
             'nextDueDate' => moddhosting_account_date((string) $service->nextduedate),
             'storageUsedBytes' => $usedBytes,
-            'storageLimitBytes' => $limit > 0 ? $limit * 1048576 : null,
+            'storageLimitBytes' => moddhosting_account_storage_limit((int) $service->packageid),
             'bandwidthUsedBytes' => $usage['bandwidthUsedBytes'],
             'bandwidthMonth' => $usage['bandwidthMonth'],
             'emailsSent' => $usage['emailsSent'],
@@ -118,6 +117,25 @@ function moddhosting_account_info(int $serviceID): ?array
         ],
         'domains' => $domains,
     ];
+}
+
+function moddhosting_account_storage_limit(int $productID): ?int
+{
+    $included = Capsule::table('tblusage_items')
+        ->where('rel_type', 'Product')
+        ->where('rel_id', $productID)
+        ->where('module_type', 'servers')
+        ->where('module', 'moddhosting')
+        ->where('metric', 'storage_used')
+        ->whereNull('deleted_at')
+        ->orderBy('id', 'desc')
+        ->value('included');
+    if (!is_numeric($included) || $included < 0) {
+        return null;
+    }
+
+    $bytes = round((float) $included * 1048576);
+    return $bytes < PHP_INT_MAX ? (int) $bytes : null;
 }
 
 /** @return array{storageUsedBytes: ?int, bandwidthUsedBytes: ?int, bandwidthMonth: ?string, emailsSent: ?int} */
